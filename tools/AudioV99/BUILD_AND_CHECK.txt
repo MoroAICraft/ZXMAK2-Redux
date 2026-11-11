@@ -1,0 +1,60 @@
+ZXMAK2-Redux v99 TEST — sources and reproducibility
+
+This package is a local test candidate, not an accepted/published release.
+Sources/ZXMAK2-Redux-v99-Source.zip contains the complete public source tree
+at e9c9e1fbef0e12ea3808f285d8a2cbe810d121af plus exactly two production edits
+and new v99 diagnostics/report files. SOURCE_FILES_SHA256.json identifies each file.
+Sources/Base-e9c9e1f-Source.zip is the unmodified git archive of that base.
+Vendored ZX-OmniSound is the exact published 08ce287380b29acf8abc1eebeeff6ffdc924e876.
+No obj/bin output, personal disks or installed configuration are source inputs.
+
+Build on Windows with Visual Studio Build Tools 2022 + .NET desktop tools,
+.NET Framework 4.6.2 targeting pack (or the project's supported build setup).
+See docs/BUILDING.md for the native dependency build/licence information.
+PowerShell, from the EXTRACTED candidate source directory:
+    .\tools\Build.ps1 -Output C:\scratch\v99-built
+The shipped runtime preserves all original native DLLs and their dependencies.
+Only these files replace the counterparts in a freshly extracted 0.98 Clean:
+    v99-built\ZXMAK2.Host.dll -> Lib\Managed\ZXMAK2.Host.dll
+    v99-built\ZXMAK2.Host.WinForms.dll -> Lib\Managed\ZXMAK2.Host.WinForms.dll
+All other 35 EXE/DLL are byte-identical to accepted 0.98. See binary-comparison.json.
+The unchanged EXE still carries the previous product version resource. This
+test is identified by V99_TEST.txt and the archive name, not cosmetic EXE edits.
+
+Focused tests (use NEW scratch output directories):
+    .\tools\AudioV99\RunFocusedTests.ps1 -BaselineSourceRoot C:\scratch\base-src `
+      -CandidateSourceRoot C:\scratch\v99-src `
+      -BaselineRuntime C:\scratch\base-runtime `
+      -CandidateRuntime C:\scratch\v99-runtime `
+      -OutputRoot C:\scratch\v99-test-run
+Optional -NativePlayback briefly emits a quiet tone on the current default
+DirectSound output. It does not change Windows device/volume settings.
+Source and runtime inputs must be separately extracted copies, not user installations.
+The script copies its input runtimes into its scratch directory before compiling probes.
+The mixer test renames only the original baseline FrameSound class/constructors
+to allow before/after comparison in one process; it does not edit the input source.
+
+Broader regression runner:
+    .\tools\Optimization\RunRegressions.ps1 -Package C:\scratch\candidate
+It expects candidate\release (runtime) and candidate\diagnostics directories.
+Create candidate\release\Data\Temp for the Refresh screenshot fixture beforehand.
+These tests compile in and write to that DISPOSABLE runtime.
+Never point diagnostics at an installed emulator or a folder with original media.
+
+NedoOS comparison used tools/AudioV98/RunGuest.ps1 and tools/MoonSoundTest/RealNedoProbe.cs,
+archived OmniPlayer 141 fixtures, 1500 frames, -TraceIo, AY/PT3, MoonSound/MIDI, TSFM/TFD.
+Fixture seed/profiles/music/ROM are NOT redistributed in this Clean package.
+The included A/B logs, screenshots and output WAV show the measured runs; they
+are not a promise that the latest player release has been checked.
+TAPE_VERIFICATION.txt states the exact scope of the separate pulse-loading test.
+
+Logs and limitations: REPORT_RU.txt, Diagnostics, RELEASE.json after local registration.
+Rollback: leave the previous installation untouched and launch it again.
+Rollback/ZXMAK2-Redux-0.98-Clean-r2.zip is the unchanged original Clean archive.
+No registry clean-up, OS updates, media conversion or Git reset is required.
+
+Repository continuation: the active dirty codex/audio-v98 branch was intentionally
+not switched, reset, or mass-merged. This exact candidate is an isolated snapshot
+of published main with vendored OmniSound. Before further development preserve
+the existing dirty materials and promote/merge this candidate explicitly only
+after user acceptance. Do not infer acceptance from successful automated tests.

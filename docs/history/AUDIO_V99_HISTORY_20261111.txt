@@ -1,0 +1,172 @@
+ZXMAK2-Redux: audio history and regression provenance
+Date: 2026-11-11 (Europe/Minsk)
+
+Scope and source organization
+-----------------------------
+This is the read-only history investigation for complaints about high CPU use,
+crackles and interruptions in NedoOS/music and tape playback on other PCs.
+At least one report mentions Windows 7. Installing DirectX 9 did not resolve
+another user's audio symptoms. These reports do not identify one proven cause.
+The local powerful PC had not reproduced the reported end-user failure.
+
+Read before investigation: L:/MoroAICraft/_docs/WORK_RULES.md, workspace.json
+beside it, and project AGENTS.md/STATUS.md. The active source path is
+L:/MoroAICraft/ZXMAK2-Redux. The old chat cwd is not the authoritative source.
+Migration is complete; no relocation, deletion or publication was performed.
+
+Accepted development v98: df4e40c999fbd5c421e0532e5414f3cc9deddb92.
+Published 0.98 tag: 4ec866a89f20527d54e8f88a7dd606e40e508a98.
+Published documentation/main: e9c9e1fbef0e12ea3808f285d8a2cbe810d121af.
+The current development branch is still codex/audio-v98 and contains local
+migration/documentation materials. It was not switched or reset for this task.
+The root investigation prepares the product candidate separately from a snapshot
+of published origin/main at tmp/audio-v99-20261111/source. This preserves public
+branding and the vendored exact OmniSound dependency instead of reverting to
+the old working branch's submodule organization. Candidate modifications and
+checks must be recorded independently; this report does not certify a build.
+
+Runtime source identity at publication
+-------------------------------------
+git diff --quiet df4e40c origin/main -- src/ZXMAK2.Host
+  src/ZXMAK2.Host.WinForms src/ZXMAK2.Hardware src/ZXMAK2.Engine
+returned exit 0. These runtime sources did not change during publication.
+The broader difference includes README/LICENSE, packaging/build documentation
+and conversion of ZX-OmniSound from a gitlink into vendored source pinned to
+08ce287380b29acf8abc1eebeeff6ffdc924e876. Project STATUS records the 37 runtime
+EXE/DLL files as identical between accepted v98 and public 0.98.
+The history investigator did not independently rehash all delivered binaries.
+
+The active submodule's internal .git path reports access denied to ordinary
+git status. Read-only main-repository inspection used --ignore-submodules and
+git object comparisons; no permissions, ownership or submodule were modified.
+
+Prior public baseline
+---------------------
+Local retained tag v1.0-rc1 points to 72d3243, the b63-era public source with
+the numbered screenshot gallery. STATUS explicitly records removal of that
+old public release/ZIP/tag after 0.98 publication, while preserving Git history.
+The local older v0.8-beta1 tag points to bdc7241. This identifies useful public
+source controls, not which exact old binary every complaining user had used.
+
+Relevant chronological changes
+------------------------------
+14c2493 (2026-09-19, BaseConf b33 checkpoint):
+  Added final legacy float DC rejection to FrameSound, using fixed 0.995/0.99
+  coefficients. Also cleared the complete native DirectSound ring before Play
+  and replaced constant-last-sample underrun output with a ramp to silence.
+  These changes already precede retained public v1.0-rc1.
+
+3ccf77b and 10d0fc5 (2026-09-26):
+  Added master volume and source gain/wider accumulation behavior. Public RC1
+  already contains these. It still divides by all installed sound renderers.
+
+cdb6fca (2026-10-07, archived unpublished adaptive-audio experiment):
+  Dynamic DirectSound buffer growth 4->6 frames was preserved on an archival
+  history line. It is NOT an ancestor of accepted df4e40c (merge-base check
+  exits 1), and is not the published 0.98 runtime implementation.
+
+c210281 (v80, 2026-10-07):
+  Removed per-DAC-event allocations with bit-identical PCM validation.
+  The v81 timing/routing work in 73bd36f/287694a did not redesign host pacing.
+
+f04bec8 (v82, 2026-10-08):
+  Added the modern common output: double-precision wide summation, a 5 Hz
+  sample-rate-dependent DC rejection filter, fixed 0.5 headroom and a single
+  final soft limiter. MoonSound host volume was made effective. This common
+  output survived subsequent releases and is present in public 0.98.
+  Native cores, DAC reconstruction and Windows audio backend were not changed
+  by this commit. Details: docs/history/AUDIO_V82_REPORT.md.
+
+c1d3223 / b91b8ad (v83 experiment, 2026-10-08):
+  Added expensive selected PSG FIR/HQ output. User rejected load and latency.
+  b91b8ad is NOT an ancestor of df4e40c (merge-base check exits 1).
+  Therefore an allegation that the rejected v83 FIR is still enabled in 0.98
+  is not supported by the accepted source history.
+
+28a5740 (v84, 2026-10-08):
+  Continues from accepted v82 plus BC/NMI, rather than from v83. Removes the
+  Legacy mix checkbox and makes CtlSettingsUla.Apply set UseLegacyAudioMix=false.
+  It does not remove the v82 common output. Old XML remains readable.
+
+f167e29 (v88, 2026-10-10):
+  Replaces the TSFM/MultiSound/Max YM2203 renderer with shared native ymfm and
+  corrects Max host-rate conversion. This changes individual chip work, not
+  DirectSound queue synchronization. Details: SOUNDCARDS_V88_REPORT.md.
+
+85bf816 (v96, 2026-11-03):
+  Moves native output ownership/recreation to playback worker, adds failure
+  recovery with a bounded one-second retry, and TimeSync fallback when sound
+  output is unavailable. The healthy playback modulo cursor loop and producer
+  wait-before-enqueue algorithm are inherited, not invented in this commit.
+
+36ccccb (v98, 2026-11-03):
+  Avoids duplicate DAC filtering of already host-rate PCM, corrects composite
+  volume/Max OPL3 reset attenuation, and re-primes DC history after unread frames.
+  Does not add v83 FIR, automatic normalization, EQ or a new host queue.
+
+Concrete DC-state performance defect and limits of attribution
+------------------------------------------------------------
+Published FrameSound.cs lines 159-164 feed back _wideOutputLeft/Right without
+a tiny-value cutoff. With constant input after a nonzero transient, the IIR
+tail decays into subnormal numbers and eventually remains on a nonzero rounding
+plateau. Modern output coefficient at 44100 Hz is 0.9992878743953528.
+
+An independent double recurrence with initial state 1000 reaches its first
+subnormal at sample 1,004,106 (22.76884 seconds), and a permanent 3.47e-321
+plateau at approximately 23.70388 seconds. This numerical test alone proves
+the state behavior, not the CPU penalty on a particular .NET runtime.
+
+The root investigator then measured the actual .NET x86 baseline: approximately
+0.261 ms for 50 frames in the ordinary state versus 31-34 ms for 50 frames
+after about 24 seconds of quiet; observed state approximately -3.468e-321.
+The legacy DC path also showed approximately 28 ms per emulated second after
+its shorter settling interval. These are local component measurements, not
+whole-emulator CPU percentages or measurements on the reporting users' PCs.
+Raw benchmark artifacts and exact invocation belong to the main V99 diagnostics.
+
+This establishes a real avoidable performance cost in the common output,
+including the older legacy path. It does NOT prove that it explains every
+reported music crackle. Continuously varying mixed music normally prevents
+this particular final-IIR decay; quiet channels, long tails and steady silence
+are the direct reproducer. A fix must retain ordinary PCM and timing, use
+an inaudible cutoff and receive its own long-tail and differential tests.
+
+Other precise investigation targets, not yet established regressions
+--------------------------------------------------------------------
+DirectSound.cs lines 196-218 use a modulo playback cursor and ring segment
+index. A full missed ring interval is not represented by a monotonic position.
+The algorithm predates the v82 improvement and must be tested with delayed
+notifications/producer stalls rather than described as a newly added defect.
+
+DirectSound.cs lines 348-357 reset events and wait before queuing a frame if
+the managed play queue is nonempty. This also predates the reported recent
+sound work. Trace queue occupancy, return times and actual underruns to decide
+whether it is robust to driver timing; do not enlarge buffers without evidence.
+
+TimeSync.cs lines 49 and 60 sleep then actively SpinWait. This is inherited
+2018 logic, not a v82 change. SyncSource.Sound is enum value 0 and the default.
+TimeSync is normally used only when explicitly selected, or when the v96
+sound-unavailable fallback is active. It cannot be blamed for ordinary healthy
+Sound synchronization without first demonstrating that the fallback is used.
+
+OmniOpnFmRenderer.cs lines 175-179 generate both YM2203 cores even with FM
+output disabled. This preserves core timing. The v88 report measured an idle
+increment of 0.09-0.17 ms/frame locally, but active FM became about 39-40%
+faster than the previous implementation. Blindly skipping muted cores risks
+phase/timer behavior and is not justified by the historical measurements.
+
+What old successful tests do not establish
+-----------------------------------------
+The v82 report explicitly excludes live Windows DirectSound listening and
+latency measurement. Bounded CPU/video/audio medians on the local strong PC
+were within ordinary spread; this is not a proof of endpoint stability on
+Windows 7, slower CPUs or different drivers. Later v98 common-output and PCM
+tests likewise do not certify the live backend on the complaining users' PCs.
+No source/history claim here replaces actual music and tape playback tests.
+
+Investigation preservation
+--------------------------
+Only this report was written by the history investigator. No active source,
+native core, user configuration, SD/HDD content, installed emulator, public
+release or Git branch was modified by this subtask. Candidate code changes,
+performance results and release acceptance are the root task's separate work.

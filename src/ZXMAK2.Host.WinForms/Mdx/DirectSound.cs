@@ -209,11 +209,22 @@ namespace ZXMAK2.Host.WinForms.Mdx
                             var playingIndex = playPos / rawBufferLength;
                             for (var i = nextIndex; i != playingIndex && !_isFinished; i = ++i % _bufferCount)
                             {
+                                var writePos = i * rawBufferLength;
+                                int currentPlay, currentWrite;
+                                _soundBuffer.GetCurrentPosition(out currentPlay, out currentWrite);
+                                if (!IsSegmentWritable(writePos, rawBufferLength,
+                                    currentPlay, currentWrite, _bufferCount * rawBufferLength))
+                                {
+                                    // The driver has already committed this region.
+                                    // Do not overwrite it, or consume a queued frame
+                                    // which can still be written to a safe segment.
+                                    lastWrittenBuffer = i;
+                                    continue;
+                                }
                                 if (!OnBufferRequest((uint*)hBuffer, _bufferSize))
                                 {
                                     NativeHelper.INITBLK((void*)hBuffer, 0, rawBufferLength);
                                 }
-                                var writePos = i * rawBufferLength;
                                 _soundBuffer.Write(writePos, (void*)hBuffer, rawBufferLength, DSBLOCK.None);
                                 lastWrittenBuffer = i;
                             }
@@ -267,6 +278,17 @@ namespace ZXMAK2.Host.WinForms.Mdx
                 try { device.Dispose(); }
                 catch (Exception ex) { Logger.Warn("DirectSound device cleanup: {0}", ex.Message); }
             }
+        }
+
+        private static bool IsSegmentWritable(int offset, int length, int play,
+            int write, int capacity)
+        {
+            // DirectSound reserves the clockwise interval [play, write).
+            // Our entire aligned segment must fit inside [write, play).
+            // Equal cursors offer no proven safe interval: fail closed.
+            var safeLength = (play - write + capacity) % capacity;
+            var distance = (offset - write + capacity) % capacity;
+            return distance + length <= safeLength;
         }
 
         private bool OnBufferRequest(uint* pBuffer, int sampleCount)
@@ -345,12 +367,12 @@ namespace ZXMAK2.Host.WinForms.Mdx
 
         public bool IsSynchronized { get; set; }
 
-        private void WaitFrame()
+        private void WaitFrame(int queuedFrames)
         {
             _frameEvent.Reset();
             _cancelEvent.Reset();
             Thread.MemoryBarrier();
-            if (!_isAvailable || _isFinished || _playQueue.Count == 0)
+            if (!_isAvailable || _isFinished || _playQueue.Count <= queuedFrames)
             {
                 return;
             }
@@ -373,12 +395,14 @@ namespace ZXMAK2.Host.WinForms.Mdx
                 throw new ArgumentNullException("frame");
             }
             if (!_isAvailable || _isFinished) return;
-            if (IsSynchronized)
-            {
-                WaitFrame();
-            }
-            if (!_isAvailable || _isFinished) return;
             var buffer = LockBuffer();
+            if (buffer == null && IsSynchronized)
+            {
+                // This can occur when switching from unsynchronised playback.
+                WaitFrame(_bufferCount - 1);
+                if (!_isAvailable || _isFinished) return;
+                buffer = LockBuffer();
+            }
             if (buffer == null)
             {
                 return;
@@ -386,6 +410,14 @@ namespace ZXMAK2.Host.WinForms.Mdx
             var srcBuffer = frame.GetBuffer();
             Array.Copy(srcBuffer, buffer, buffer.Length);
             UnlockBuffer(buffer);
+            if (IsSynchronized)
+            {
+                // Publish the completed frame BEFORE waiting. The old order
+                // withheld it from a late consumer, which then inserted silence
+                // although this frame was already available. Keep the same
+                // normal cadence (one queued frame), without enlarging buffers.
+                WaitFrame(1);
+            }
         }
 
         #endregion IHostSound

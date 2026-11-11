@@ -1,0 +1,26 @@
+ZXMAK2-Redux v99 TEST — audio stability / устойчивость звука
+
+Separate experimental candidate based on accepted 0.98. Not user-accepted yet.
+Отдельная тестовая версия на принятой 0.98. Пока не новая рабочая база.
+
+Extract into a NEW writable directory, never over your working emulator.
+Распакуйте в НОВУЮ папку. Не заменяйте свою рабочую версию.
+For initial testing use COPIES of your media: ordinary SD saving still writes
+to whichever folder/image you mount. No personal media/config/ROM are included.
+Для первых проверок подключайте КОПИИ дисков/SD; сохранение на выбранный
+носитель работает по-прежнему. Рабочие файлы и личные настройки не включены.
+
+Fixes: denormal DC-filter slowdown; completed-frame publication before waiting;
+respect DirectSound driver write cursor. No extra filters, gain or larger buffers.
+Исправлены лишняя CPU-нагрузка фильтра и два дефекта выдачи аудиобуфера.
+Тембр, громкость, порты и ядра карт не менялись.
+
+Only Lib/Managed/ZXMAK2.Host.dll and ZXMAK2.Host.WinForms.dll differ from 0.98.
+The executable/version resources deliberately remain unchanged. This marker
+and the package name identify v99 TEST. Do not mix DLLs from other builds.
+Исходный EXE сохранён; номер теста указан здесь и в имени комплекта.
+
+Read Docs/AUDIO_V99_STABILITY_TEST.txt for evidence, boundaries and rollback.
+Rollback: close this candidate and run your previous v98, which was not changed.
+Для отката закройте тест и запустите прежнюю v98.
+No GitHub publication or automatic acceptance performed.

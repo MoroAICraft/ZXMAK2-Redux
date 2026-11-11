@@ -167,6 +167,11 @@ namespace ZXMAK2.Host.Entities
                 var r = LimitWide(filteredRight * outputGain);
                 dst[i] = (uint)(ushort)l | ((uint)(ushort)r << 16);
             }
+            // An inaudible IIR tail can round to a nonzero subnormal forever.
+            // Flush only far-sub-LSB history, once per frame, not the signal.
+            // This avoids expensive denormal arithmetic on x86 after silence.
+            if (Math.Abs(_wideOutputLeft) < 1e-20) _wideOutputLeft = 0;
+            if (Math.Abs(_wideOutputRight) < 1e-20) _wideOutputRight = 0;
         }
 
         private static short LimitWide(double value)
@@ -246,6 +251,8 @@ namespace ZXMAK2.Host.Entities
                     samples[index + 1] = ClampToInt16(outputRight);
                 }
             }
+            if (Math.Abs(_dcPreviousOutputLeft) < 1e-20F) _dcPreviousOutputLeft = 0;
+            if (Math.Abs(_dcPreviousOutputRight) < 1e-20F) _dcPreviousOutputRight = 0;
         }
 
         private static short ClampToInt16(float value)
