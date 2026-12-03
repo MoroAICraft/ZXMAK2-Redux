@@ -6,12 +6,12 @@ Same own NedoOS/OmniPlayer141 fixtures,14MHz,44100Hz,one available logicalCPU,fr
 Identical control firmware in both private runtime copies; distribution ZIPs unchanged.
 
 Scenario | median mean ms/frame 0.99 ->0.106 | cost reduction | cost ratio
-AY / Fuxoft - Alla Turca.fxm | 12.6877 -> 4.8765 | 61.56% | 2.60x
+AY / Fuxoft - Alla Turca.fxm | 12.5028 -> 4.7339 | 62.14% | 2.64x
 PASS fxm 100frame exact source/mixedPCM, RAM/CPU/tacts and I/O control fingerprints; source and mixed audio varying.
  pair0 meanMs 12.687683 -> 4.612603; p99Ms 19.000600 -> 5.836400
  pair1 meanMs 12.502805 -> 4.733858; p99Ms 15.864800 -> 6.332000
  pair2 meanMs 12.327998 -> 4.876515; p99Ms 14.796800 -> 7.929600
-MultiSound+OPL3 / SAA MUSIC006.SAA | 15.3404 -> 6.5566 | 57.26% | 2.34x
+MultiSound+OPL3 / SAA MUSIC006.SAA | 15.2956 -> 6.3657 | 58.38% | 2.40x
 PASS saa 100frame exact source/mixedPCM, RAM/CPU/tacts and I/O control fingerprints; source and mixed audio varying.
  pair0 meanMs 14.887834 -> 6.365722; p99Ms 18.687200 -> 12.070900
  pair1 meanMs 15.340427 -> 6.216426; p99Ms 22.232100 -> 8.592600
