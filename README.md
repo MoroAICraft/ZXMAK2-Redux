@@ -18,15 +18,16 @@ Maintained by **MoroAICraft**.
 
 ## Audio improvements in 0.106
 
-- Less synthesis work in SAA1099 while retaining the existing 64x grid,
-  filter, register timing and output. Controlled local tests reduced whole-frame
-  preparation time by about 16% against build 105 in the tested SAA workload.
-- Lower allocation and repeated-work costs in audio, memory/bus, keyboard and
-  General Sound paths across the recent optimization builds.
-- Playback without stuttering was confirmed on the previously affected laptop:
-  Intel Core i7-3540M 3.00 GHz, 8 GB RAM, Windows 10 Enterprise LTSC 2021.
-- Audio diagnostics are available from Tools. Existing sound cards, including
-  OmniSound, remain supported. About and the ZX Evolution boot menu use Redux branding.
+Since the previous public release, **0.99**, audio and engine optimizations have
+reduced redundant calculations, allocations and copies across AY/YM, SAA,
+MOD/General Sound, MIDI and FM/OPL playback. Direct local AY/SAA control tests
+showed **about 60% less frame-preparation time**; gains vary with the workload.
+Audio accuracy, timing and all sound cards, including OmniSound, are retained.
+
+Stutter-free playback was confirmed on the previously affected **Core i7-3540M
+3.00 GHz / 8 GB RAM / Windows 10 Enterprise LTSC 2021** laptop.
+Audio diagnostics are available from Tools. About and the ZX Evolution boot menu
+use Redux branding.
 
 See the [0.106 release notes](docs/releases/0.106.md) for measurements and test scope.
 
@@ -163,15 +164,17 @@ Earlier engineering records remain available in `docs/history` and Git history.
 
 ### Улучшения звука в 0.106
 
-- Сокращены вычисления SAA1099 с сохранением прежней 64-кратной сетки,
-  фильтра, таймингов записей и результата. В контрольном локальном SAA-тесте
-  время подготовки целого кадра снизилось примерно на 16% относительно сборки 105.
-- В последних оптимизациях уменьшены выделения памяти и повторные вычисления
-  в звуковом тракте, памяти/шине, опросе клавиатуры и General Sound.
-- На ранее проблемном ноутбуке подтверждено воспроизведение без заиканий:
-  Intel Core i7-3540M 3,00 ГГц, 8 ГБ RAM, Windows 10 Enterprise LTSC 2021.
-- Диагностика звука доступна в Tools. Все прежние платы, включая OmniSound,
-  сохранены. About и начальное меню ZX Evolution оформлены как Redux.
+После предыдущего опубликованного выпуска **0.99** комплексно оптимизированы
+звук и движок: уменьшены лишние вычисления, выделения памяти и копирования
+при воспроизведении AY/YM, SAA, MOD/General Sound, MIDI и FM/OPL.
+Прямые локальные контрольные тесты AY/SAA показали **около 60% сокращения времени
+подготовки кадра**; выигрыш зависит от музыки и конфигурации. Точность звука,
+тайминги и все звуковые платы, включая OmniSound, сохранены.
+
+На ранее проблемном ноутбуке **Core i7-3540M 3,00 ГГц / 8 ГБ RAM /
+Windows 10 Enterprise LTSC 2021** подтверждено воспроизведение без заиканий.
+Диагностика звука доступна в Tools. About и начальное меню ZX Evolution
+оформлены как Redux.
 
 Измерения и границы проверок: [описание выпуска 0.106](docs/releases/0.106.md).
 
