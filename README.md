@@ -117,7 +117,11 @@ pending changes, the emulator offers to save or discard them first.
 **Save SD session as image...** exports the virtual card to an image file.
 **Eject SD Card** unmounts the card, with a prompt for unsaved changes.
 
-## Download and run
+## Download ZXMAK2-Redux 0.106
+
+[Clean ZIP — portable emulator](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/download/v0.106/ZXMAK2-Redux-0.106-Clean.zip) ·
+[Source ZIP — complete source](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/download/v0.106/ZXMAK2-Redux-0.106-Source.zip) ·
+[Release 0.106](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/tag/v0.106)
 
 1. Download **Clean** to start with default settings.
 2. Extract the entire folder to a writable location. Keep EXE, DLL, Config and Resources together.
@@ -236,7 +240,11 @@ YRW801-M ROM; в комплект он не входит.
 **Save SD session as image...** сохраняет виртуальную карту в файл образа.
 **Eject SD Card** отключает карту с запросом о несохранённых изменениях.
 
-### Начало работы
+### Скачать ZXMAK2-Redux 0.106
+
+[Чистая сборка ZIP](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/download/v0.106/ZXMAK2-Redux-0.106-Clean.zip) ·
+[Полные исходники ZIP](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/download/v0.106/ZXMAK2-Redux-0.106-Source.zip) ·
+[Страница релиза 0.106](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/tag/v0.106)
 
 Скачайте **Clean** для запуска с исходными настройками. Распакуйте целую папку в доступное для записи место и
 запустите `ZXMAK2.exe`. Нужна Windows и .NET Framework 4.6.2 или новее;
