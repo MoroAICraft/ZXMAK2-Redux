@@ -32,6 +32,8 @@ namespace ZXMAK2.Engine
         private bool m_hasCpuClockBusSync;
         private int m_lastCpuClockMultiplier = 1;
         private int m_lastMaxCpuClockMultiplier = 1;
+        private int m_cpuClockDivisorShift;
+        private int m_cpuClockIntegralExtra;
         private long m_cpuClockRemainder;
         private bool m_cpuClockBusActive;
         private long m_cpuClockBusLastTact;
@@ -339,6 +341,8 @@ namespace ZXMAK2.Engine
             ConfigureCpuTimingHandlers();
             m_lastCpuClockMultiplier = 1;
             m_lastMaxCpuClockMultiplier = 1;
+            m_cpuClockDivisorShift = 0;
+            m_cpuClockIntegralExtra = 0;
             m_cpuClockRemainder = 0;
             m_frameTactCount = m_ula.FrameTactCount;
             foreach (var device in m_deviceList)
@@ -563,6 +567,9 @@ namespace ZXMAK2.Engine
                 m_cpuClockRemainder = 0;
                 m_lastCpuClockMultiplier = clockMultiplier;
                 m_lastMaxCpuClockMultiplier = maxClockMultiplier;
+                m_cpuClockDivisorShift = GetClockDivisorShift(clockMultiplier);
+                m_cpuClockIntegralExtra = maxClockMultiplier % clockMultiplier == 0
+                    ? maxClockMultiplier / clockMultiplier - 1 : -1;
             }
 
             var startTact = m_cpu.Tact;
@@ -628,6 +635,9 @@ namespace ZXMAK2.Engine
                 m_cpuClockRemainder = 0;
                 m_lastCpuClockMultiplier = current;
                 m_lastMaxCpuClockMultiplier = maximum;
+                m_cpuClockDivisorShift = GetClockDivisorShift(current);
+                m_cpuClockIntegralExtra = maximum % current == 0
+                    ? maximum / current - 1 : -1;
             }
             m_cpuClockBusLastTact = m_cpu.Tact;
         }
@@ -681,11 +691,49 @@ namespace ZXMAK2.Engine
             var elapsed = m_cpu.Tact - m_cpuClockBusLastTact;
             if (elapsed < 0)
                 throw new InvalidOperationException("CPU clock moved backwards during an active bus cycle.");
+            // Exact integral ratio, bounded delta: no 64-bit divide/multiply
+            // helpers are needed on x86. A long overrun or a fractional ratio
+            // uses the original accumulator below. The guard also bounds the
+            // ORIGINAL accumulator product, so overflow semantics are kept.
+            if (m_cpuClockIntegralExtra >= 0 && m_cpuClockRemainder == 0 &&
+                elapsed <= int.MaxValue / 16)
+            {
+                m_cpu.Tact += (int)elapsed * m_cpuClockIntegralExtra;
+                m_cpuClockBusLastTact = m_cpu.Tact;
+                return;
+            }
             m_cpuClockRemainder += elapsed *
                 (m_lastMaxCpuClockMultiplier - m_lastCpuClockMultiplier);
-            m_cpu.Tact += m_cpuClockRemainder / m_lastCpuClockMultiplier;
-            m_cpuClockRemainder %= m_lastCpuClockMultiplier;
+            // All ordinary Evo divisors are powers of two. On x86 the old
+            // long division/remainder each call a runtime helper, at every
+            // memory/IO boundary. Keep the exact accumulator and timestamps;
+            // only replace positive integer division with its identity.
+            // Non-power-of-two clocks and overflowed negative values retain
+            // the original signed division semantics (truncation to zero).
+            if (m_cpuClockDivisorShift >= 0 && m_cpuClockRemainder >= 0)
+            {
+                m_cpu.Tact += m_cpuClockRemainder >> m_cpuClockDivisorShift;
+                m_cpuClockRemainder &= m_lastCpuClockMultiplier - 1;
+            }
+            else
+            {
+                m_cpu.Tact += m_cpuClockRemainder / m_lastCpuClockMultiplier;
+                m_cpuClockRemainder %= m_lastCpuClockMultiplier;
+            }
             m_cpuClockBusLastTact = m_cpu.Tact;
+        }
+
+        private static int GetClockDivisorShift(int divisor)
+        {
+            switch (divisor)
+            {
+                case 1: return 0;
+                case 2: return 1;
+                case 4: return 2;
+                case 8: return 3;
+                case 16: return 4;
+                default: return -1;
+            }
         }
 
         private void EventManager_ScanSig()

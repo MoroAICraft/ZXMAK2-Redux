@@ -20,6 +20,13 @@ namespace ZXMAK2.Hardware
 
         private readonly Queue<SndOut> m_sndQueue = new Queue<SndOut>();
         private readonly Queue<SndOut> m_sndQueueNext = new Queue<SndOut>();
+        private SndOut m_sndQueueLast;
+        private SndOut m_sndQueueNextLast;
+        // Recycle only events already consumed by Render. Pending events (and
+        // over-frame snapshots during ApplyTimings) never enter this pool.
+        // Bounded retention; reaching the cap does NOT drop sound events.
+        private SndOut[] m_sndPool = new SndOut[256];
+        private int m_sndPoolCount;
         
         private CpuUnit m_cpu;
         private IUlaFrameTiming m_variableFrameTiming;
@@ -177,7 +184,10 @@ namespace ZXMAK2.Hardware
                     if (existingBuffer != null && existingBuffer.Length == m_audioBuffer.Length)
                         m_audioBuffer = existingBuffer;
                     foreach (var value in overFrame)
+                    {
                         m_sndQueueNext.Enqueue(value);
+                        m_sndQueueNextLast = value;
+                    }
                     m_frameTactCount = nextLength;
                 }
                 m_startStamp = m_cpu.Tact - m_variableFrameTiming.GetFrameTact(m_cpu.Tact);
@@ -210,10 +220,14 @@ namespace ZXMAK2.Hardware
                 return;
             }
             m_sndQueue.Clear();
+            m_sndQueueLast = null;
             while (m_sndQueueNext.Count > 0)
             {
-                m_sndQueue.Enqueue(m_sndQueueNext.Dequeue());
+                var value = m_sndQueueNext.Dequeue();
+                m_sndQueue.Enqueue(value);
+                m_sndQueueLast = value;
             }
+            m_sndQueueNextLast = null;
         }
 
         protected virtual void OnEndFrame()
@@ -303,6 +317,8 @@ namespace ZXMAK2.Hardware
                 m_pcmBuffer = new uint[bufferLength];
             m_sndQueue.Clear();
             m_sndQueueNext.Clear();
+            m_sndQueueLast = null;
+            m_sndQueueNextLast = null;
 
             m_tick = 0;
             m_dstPos = m_dstStart = 0;
@@ -321,24 +337,43 @@ namespace ZXMAK2.Hardware
                     m_lastDacTact);
                 return;
             }
-            var sndout = new SndOut();
+            var frameLength = m_frameTactCount;
+            var isNextFrame = timestamp >= frameLength;
+            var queue = isNextFrame ? m_sndQueueNext : m_sndQueue;
+            var previous = isNextFrame ? m_sndQueueNextLast : m_sndQueueLast;
+            var queueTimestamp = isNextFrame ? timestamp - frameLength : timestamp;
+
+            // Keep the original timestamp guard even for an unchanged level.
+            // Current/next frame tails are independent: m_mix_* is only updated
+            // later by Render and is not the last submitted DAC value.
+            if (previous != null && previous.Left == left &&
+                previous.Right == right && queue.Count != 0)
+            {
+                m_lastDacTact = queueTimestamp;
+                return;
+            }
+
+            SndOut sndout;
+            if (m_sndPoolCount != 0)
+            {
+                sndout = m_sndPool[--m_sndPoolCount];
+                m_sndPool[m_sndPoolCount] = null;
+            }
+            else
+                sndout = new SndOut();
+            sndout.Timestamp = queueTimestamp;
             sndout.Left = left;
             sndout.Right = right;
-
-            var frameLength = m_frameTactCount;
-            if (timestamp < frameLength)
+            queue.Enqueue(sndout);
+            if (isNextFrame)
             {
-                // inframe
-                sndout.Timestamp = timestamp;
-                m_sndQueue.Enqueue(sndout);
+                m_sndQueueNextLast = sndout;
             }
             else
             {
-                // overframe
-                sndout.Timestamp = timestamp - frameLength;
-                m_sndQueueNext.Enqueue(sndout);
+                m_sndQueueLast = sndout;
             }
-            m_lastDacTact = sndout.Timestamp;
+            m_lastDacTact = queueTimestamp;
         }
 
         private void Render(Queue<SndOut> queue, int clkTicks)
@@ -351,6 +386,10 @@ namespace ZXMAK2.Hardware
                     var src = queue.Dequeue();
                     // if (src.timestamp > clk_ticks) continue; // wrong input data leads to crash
                     Update(src.Timestamp, src.Left, src.Right);
+                    if (m_sndPoolCount == m_sndPool.Length && m_sndPool.Length < 8192)
+                        Array.Resize(ref m_sndPool, m_sndPool.Length * 2);
+                    if (m_sndPoolCount < m_sndPool.Length)
+                        m_sndPool[m_sndPoolCount++] = src;
                 }
                 EndFrame(clkTicks);
             }

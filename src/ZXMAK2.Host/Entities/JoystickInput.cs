@@ -32,14 +32,32 @@ namespace ZXMAK2.Host.Entities
         { return KeyboardMask(address,input,Mapping,Actions); }
         public static byte KeyboardMask(ushort address,JoystickInput input,JoystickMapping mapping,IEnumerable<JoystickKeyAction> actions)
         {
-            int result=0;
-            foreach(var action in actions) if(mapping.Pressed(input,action.Binding))
+            // The emulator keeps these actions in List<T>. Enumerating it via
+            // IEnumerable<T> boxes its struct enumerator at every port-FE read,
+            // even when the list is empty. Keep List's order/version checks,
+            // but use its concrete, allocation-free enumerator. Arbitrary
+            // enumerable callers retain the old path and lazy semantics.
+            var list = actions as List<JoystickKeyAction>;
+            // A subclass can reimplement IEnumerable<T>; keep that custom
+            // enumerator on the fallback path rather than bypassing it.
+            if (list != null && list.GetType() == typeof(List<JoystickKeyAction>))
             {
-                result |= KeyMask(address,action.Key);
-                if(action.CapsShift) result |= KeyMask(address,SpeccyKey.CapsShift);
-                if(action.SymbolShift) result |= KeyMask(address,SpeccyKey.SymbolShift);
+                int mask = 0;
+                foreach (var action in list)
+                    mask |= ActionMask(address, input, mapping, action);
+                return (byte)mask;
             }
+            int result=0;
+            foreach(var action in actions) result |= ActionMask(address,input,mapping,action);
             return (byte)result;
+        }
+        private static int ActionMask(ushort address,JoystickInput input,JoystickMapping mapping,JoystickKeyAction action)
+        {
+            if(!mapping.Pressed(input,action.Binding))return 0;
+            int result=KeyMask(address,action.Key);
+            if(action.CapsShift)result|=KeyMask(address,SpeccyKey.CapsShift);
+            if(action.SymbolShift)result|=KeyMask(address,SpeccyKey.SymbolShift);
+            return result;
         }
         private static int KeyMask(ushort address,SpeccyKey key)
         {

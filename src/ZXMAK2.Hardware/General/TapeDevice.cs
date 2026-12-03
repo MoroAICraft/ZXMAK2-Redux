@@ -624,14 +624,34 @@ namespace ZXMAK2.Hardware.General
         private int m_detectCounter;
         private int m_detectTimeOut;
         private ushort m_lastPC;
-        private byte[] m_lastRegs;
+        private DetectorRegisters m_lastRegs;
+        private bool m_hasLastRegs;
+
+        // Value snapshot: port-FE polling must not allocate a byte[7] every
+        // time. Keep all seven comparisons, their order and byte subtraction;
+        // this is NOT a change to autoplay detection or loader timing.
+        private struct DetectorRegisters
+        {
+            public byte A, B, C, D, E, H, L;
+            public void Compare(DetectorRegisters next, out int count, out int value)
+            {
+                count = value = 0;
+                if(A!=next.A){value=A-next.A;count++;}
+                if(B!=next.B){value=B-next.B;count++;}
+                if(C!=next.C){value=C-next.C;count++;}
+                if(D!=next.D){value=D-next.D;count++;}
+                if(E!=next.E){value=E-next.E;count++;}
+                if(H!=next.H){value=H-next.H;count++;}
+                if(L!=next.L){value=L-next.L;count++;}
+            }
+        }
 
         private void detectorReset()
         {
             m_lastInTact = 0;
             m_detectCounter = 0;
             m_lastPC = 0;
-            m_lastRegs = null;
+            m_hasLastRegs = false;
         }
 
         private void detectorRead()
@@ -640,28 +660,18 @@ namespace ZXMAK2.Hardware.General
             int delta = (int)(cpuTact - m_lastInTact);
             m_lastInTact = cpuTact;
 
-            byte[] newRegs = new byte[] {
-				m_cpu.regs.A,
-				m_cpu.regs.B, m_cpu.regs.C,
-				m_cpu.regs.D, m_cpu.regs.E,
-				m_cpu.regs.H, m_cpu.regs.L,
-			};
+            var newRegs = new DetectorRegisters {
+                A=m_cpu.regs.A, B=m_cpu.regs.B, C=m_cpu.regs.C,
+                D=m_cpu.regs.D, E=m_cpu.regs.E, H=m_cpu.regs.H, L=m_cpu.regs.L
+            };
             // The BaseConf profile explicitly uses master-clock tacts, so
             // apply its configured conversion to the ROM-loader polling
             // heuristic. Conventional profiles retain the old 96 exactly.
             int quickReadLimit = 96 * TapePulseClockMultiplier;
-            if (delta > 0 && delta < quickReadLimit && m_cpu.regs.PC == m_lastPC && m_lastRegs != null)
+            if (delta > 0 && delta < quickReadLimit && m_cpu.regs.PC == m_lastPC && m_hasLastRegs)
             {
-                int diffCount = 0;
-                int diffValue = 0;
-                for (int i = 0; i < newRegs.Length; i++)
-                {
-                    if (m_lastRegs[i] != newRegs[i])
-                    {
-                        diffValue = m_lastRegs[i] - newRegs[i];
-                        diffCount++;
-                    }
-                }
+                int diffCount, diffValue;
+                m_lastRegs.Compare(newRegs, out diffCount, out diffValue);
                 if (diffCount == 1 && (diffValue == 1 || diffValue == -1))
                 {
                     m_iconTape.Visible = true;
@@ -679,6 +689,7 @@ namespace ZXMAK2.Hardware.General
                 }
             }
             m_lastRegs = newRegs;
+            m_hasLastRegs = true;
             m_lastPC = m_cpu.regs.PC;
         }
 

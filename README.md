@@ -1,4 +1,4 @@
-# ZXMAK2-Redux 0.99
+# ZXMAK2-Redux 0.106
 
 ZXMAK2-Redux is a Windows emulator focused on ZX Evolution BaseConf. It models
 the machine as a configurable virtual system: processor, memory, firmware,
@@ -10,19 +10,25 @@ documentation. Registers, I/O ports, timing modes, board revisions and
 conflict rules are implemented from those specifications. The maintained
 configuration uses current compatible BIOS and ROM images.
 
-[Download 0.99](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/tag/v0.99) ·
-[Build from source](docs/BUILDING.md) · [Release notes](docs/releases/0.99.md) ·
+[Download 0.106](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/tag/v0.106) ·
+[Build from source](docs/BUILDING.md) · [Release notes](docs/releases/0.106.md) ·
 [Русское описание](#русское-описание)
 
 Maintained by **MoroAICraft**.
 
-## What is fixed in 0.99
+## Audio improvements in 0.106
 
-- Excess CPU use by the filter after sound fades out.
-- Silence during a thread delay even though the next audio frame is already ready.
-- DirectSound writing into the buffer region reserved by the driver.
+- Less synthesis work in SAA1099 while retaining the existing 64x grid,
+  filter, register timing and output. Controlled local tests reduced whole-frame
+  preparation time by about 16% against build 105 in the tested SAA workload.
+- Lower allocation and repeated-work costs in audio, memory/bus, keyboard and
+  General Sound paths across the recent optimization builds.
+- Playback without stuttering was confirmed on the previously affected laptop:
+  Intel Core i7-3540M 3.00 GHz, 8 GB RAM, Windows 10 Enterprise LTSC 2021.
+- Audio diagnostics are available from Tools. Existing sound cards, including
+  OmniSound, remain supported. About and the ZX Evolution boot menu use Redux branding.
 
-See the [0.99 release notes](docs/releases/0.99.md).
+See the [0.106 release notes](docs/releases/0.106.md) for measurements and test scope.
 
 ## Screenshots / Скриншоты
 
@@ -143,7 +149,7 @@ Earlier engineering records remain available in `docs/history` and Git history.
 
 ## Русское описание
 
-**ZXMAK2-Redux 0.99** — эмулятор для Windows, ориентированный на ZX Evolution BaseConf.
+**ZXMAK2-Redux 0.106** — эмулятор для Windows, ориентированный на ZX Evolution BaseConf.
 Машина моделируется как настраиваемая виртуальная система: процессор, память,
 прошивки, накопители, видеорежимы и платы расширения меняются прямо в
 эмуляторе.
@@ -155,13 +161,19 @@ Earlier engineering records remain available in `docs/history` and Git history.
 
 Разработка: **MoroAICraft**.
 
-### Что исправлено в 0.99
+### Улучшения звука в 0.106
 
-- Лишнее потребление CPU фильтром после затухания звука.
-- Выдача тишины при задержке потока, хотя следующий звуковой кадр уже готов.
-- Запись DirectSound в область буфера, занятую драйвером.
+- Сокращены вычисления SAA1099 с сохранением прежней 64-кратной сетки,
+  фильтра, таймингов записей и результата. В контрольном локальном SAA-тесте
+  время подготовки целого кадра снизилось примерно на 16% относительно сборки 105.
+- В последних оптимизациях уменьшены выделения памяти и повторные вычисления
+  в звуковом тракте, памяти/шине, опросе клавиатуры и General Sound.
+- На ранее проблемном ноутбуке подтверждено воспроизведение без заиканий:
+  Intel Core i7-3540M 3,00 ГГц, 8 ГБ RAM, Windows 10 Enterprise LTSC 2021.
+- Диагностика звука доступна в Tools. Все прежние платы, включая OmniSound,
+  сохранены. About и начальное меню ZX Evolution оформлены как Redux.
 
-Подробнее: [описание выпуска 0.99](docs/releases/0.99.md).
+Измерения и границы проверок: [описание выпуска 0.106](docs/releases/0.106.md).
 
 ### Возможности ZX Evolution BaseConf
 
@@ -235,7 +247,7 @@ TRD/SCL/TAP/SNA открываются через Windows **«Открыть с 
 
 Рабочие диски, музыка и сохранённые сеансы пользователя не включены. Предыдущую
 установку сохраняйте отдельно для отката; не смешивайте DLL разных версий.
-Изменения звука и ограничения: [примечания к 0.99](docs/releases/0.99.md).
+Изменения звука и ограничения: [примечания к 0.106](docs/releases/0.106.md).
 Исходники и инструкции сборки: [BUILDING.md](docs/BUILDING.md).
 
 ## History

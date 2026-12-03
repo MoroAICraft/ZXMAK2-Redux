@@ -1,11 +1,15 @@
 ﻿using System;
 using System.IO;
 using System.ComponentModel;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Reflection;
 
 using ZXMAK2.Dependency;
 using ZXMAK2.Engine;
 using ZXMAK2.Engine.Interfaces;
+using ZXMAK2.Engine.Entities;
 using ZXMAK2.Serializers;
 using ZXMAK2.Host.Interfaces;
 using ZXMAK2.Host.Entities;
@@ -106,6 +110,121 @@ namespace ZXMAK2.Host.Presentation
         public void Attach(ISynchronizeInvoke synchronizeInvoke)
         {
             m_synchronizeInvoke = synchronizeInvoke;
+        }
+
+        // Called once on the UI thread when an explicitly requested recording
+        // starts. Never serialize configuration: it contains media/user paths.
+        public IDictionary<string, string> GetAudioDiagnosticMetadata()
+        {
+            var result = new Dictionary<string, string>();
+            result["VM.RunningAtStart"] = IsRunning.ToString();
+            result["VM.MaxSpeedAtStart"] = IsMaxSpeed.ToString();
+            result["Video.Filter"] = RenderVideoFilter.ToString();
+            result["Video.Smooth"] = CommandViewSmooth.Checked.ToString();
+            result["Video.MimicTV"] = CommandViewMimicTv.Checked.ToString();
+            result["Video.FullScreen"] = IsFullScreen.ToString();
+            result["Video.Width"] = RenderSize.Width.ToString(CultureInfo.InvariantCulture);
+            result["Video.Height"] = RenderSize.Height.ToString(CultureInfo.InvariantCulture);
+            if (m_vm == null) return result;
+            var bus = m_vm.Bus as BusManager;
+            if (bus == null) return result;
+            result["Machine.ModelId"] = bus.ModelId.ToString();
+            result["Machine.SampleRate"] = bus.SampleRate.ToString(CultureInfo.InvariantCulture);
+            result["Machine.MasterVolume"] = bus.MasterVolume.ToString(CultureInfo.InvariantCulture);
+            result["Machine.LegacyMix"] = bus.UseLegacyAudioMix.ToString();
+            var index = 0;
+            foreach (var device in bus.FindDevices<BusDeviceBase>())
+            {
+                var prefix = "Device" + (++index).ToString("D2", CultureInfo.InvariantCulture);
+                result[prefix + ".Type"] = device.GetType().FullName;
+                AddAyDiagnosticMetadata(result, prefix, device);
+                AddSoundBoardDiagnosticMetadata(result, prefix, device);
+                var clock = device as ICpuClock;
+                if (clock != null)
+                {
+                    result[prefix + ".ClockMultiplier"] = clock.CpuClockMultiplier.ToString(CultureInfo.InvariantCulture);
+                    result[prefix + ".MaxClockMultiplier"] = clock.MaxCpuClockMultiplier.ToString(CultureInfo.InvariantCulture);
+                }
+                var tape = device as ITapeDevice;
+                if (tape != null)
+                {
+                    result[prefix + ".TapePlaying"] = tape.IsPlay.ToString();
+                    result[prefix + ".TapeTraps"] = tape.UseTraps.ToString();
+                    result[prefix + ".TapeClockMultiplier"] = tape.TapePulseClockMultiplier.ToString(CultureInfo.InvariantCulture);
+                }
+            }
+            return result;
+        }
+
+        // One-shot, fixed numeric/boolean allowlist. No hot-path tracing,
+        // device XML, ROM/track names or media paths. These are enabled flags,
+        // not proof that the guest has used a particular synthesis backend.
+        private static void AddSoundBoardDiagnosticMetadata(IDictionary<string, string> result,
+            string prefix, object device)
+        {
+            var type = device.GetType();
+            var baseType = type;
+            while (baseType != null &&
+                baseType.FullName != "ZXMAK2.Hardware.Evo.ZxMultiSoundCore" &&
+                baseType.FullName != "ZXMAK2.Hardware.Evo.ZxmMoonSoundDevice" &&
+                baseType.FullName != "ZXMAK2.Hardware.Evo.ZxOmniSoundDevice" &&
+                baseType.FullName != "ZXMAK2.Hardware.Evo.TurboSoundFmPro")
+                baseType = baseType.BaseType;
+            if (baseType == null) return;
+            foreach (var name in new[] { "Volume", "OutputGainPercent", "AutomaticConfiguration",
+                "YmEnabled", "SaaEnabled", "GeneralSoundEnabled", "SoundDriveEnabled",
+                "EffectiveYmEnabled", "EffectiveSaaEnabled", "EffectiveGeneralSoundEnabled",
+                "EffectiveSoundDriveEnabled" })
+            {
+                try
+                {
+                    var property = type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public);
+                    if (property == null || !property.CanRead || property.GetIndexParameters().Length != 0 ||
+                        (property.PropertyType != typeof(bool) && property.PropertyType != typeof(int))) continue;
+                    result[prefix + "." + name] = Convert.ToString(property.GetValue(device, null), CultureInfo.InvariantCulture);
+                }
+                catch { result[prefix + "." + name] = "unavailable"; }
+            }
+        }
+
+        // Presentation must not depend on the Hardware assembly. Read only the
+        // three fixed, non-sensitive PSG settings once when recording starts;
+        // never export device XML, arbitrary properties, media or registers.
+        private static void AddAyDiagnosticMetadata(IDictionary<string, string> result,
+            string prefix, object device)
+        {
+            if (device == null) return;
+            var type = device.GetType();
+            while (type != null && type.FullName != "ZXMAK2.Hardware.General.AY8910")
+                type = type.BaseType;
+            if (type == null) return;
+            try
+            {
+                var field = type.GetField("m_chip", BindingFlags.Instance | BindingFlags.NonPublic);
+                var chip = field == null ? null : field.GetValue(device);
+                if (chip == null || chip.GetType().FullName != "ZXMAK2.Hardware.Circuits.Sound.PsgChip")
+                    return;
+                var chipType = chip.GetType();
+                var frequency = chipType.GetProperty("ChipFrequency");
+                var amplitude = chipType.GetProperty("AmpType");
+                var panning = chipType.GetProperty("PanType");
+                if (frequency == null || frequency.PropertyType != typeof(int) ||
+                    amplitude == null || !amplitude.PropertyType.IsEnum ||
+                    panning == null || !panning.PropertyType.IsEnum)
+                    return;
+                result[prefix + ".AYChipFrequency"] =
+                    ((int)frequency.GetValue(chip, null)).ToString(CultureInfo.InvariantCulture);
+                result[prefix + ".AYAmpType"] =
+                    Convert.ToString(amplitude.GetValue(chip, null), CultureInfo.InvariantCulture);
+                result[prefix + ".AYPanType"] =
+                    Convert.ToString(panning.GetValue(chip, null), CultureInfo.InvariantCulture);
+            }
+            catch
+            {
+                // Diagnostic metadata must not interrupt playback or expose
+                // exception messages that may include a local installation path.
+                result[prefix + ".AYMetadata"] = "unavailable";
+            }
         }
 
         public void ExecuteMediaChange(ISuccessCommand command, object commandParameter)

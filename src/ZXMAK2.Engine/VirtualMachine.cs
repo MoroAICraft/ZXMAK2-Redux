@@ -8,6 +8,7 @@ using System.Diagnostics;
 using ZXMAK2.Engine.Cpu;
 using ZXMAK2.Host.Interfaces;
 using ZXMAK2.Host.Entities;
+using ZXMAK2.Host.Services;
 using ZXMAK2.Engine.Interfaces;
 using ZXMAK2.Engine.Entities;
 using ZXMAK2.Mvvm;
@@ -374,16 +375,31 @@ namespace ZXMAK2.Engine
                     bus.FindDevices<IJoystickDevice>().ToArray()))
                 {
                     m_ula = Spectrum.BusManager.FindDevice<IUlaDevice>();
+                    var diagnosticClock = bus.FindDevice<ICpuClock>();
 
                     // main emulation loop
                     while (Spectrum.IsRunning)
                     {
+                        var diagnostic = AudioDiagnostics.Current;
+                        var inputStart = diagnostic != null ? Stopwatch.GetTimestamp() : 0;
                         input.Scan();
                         var startTime = Stopwatch.GetTimestamp();
                         Spectrum.ExecuteFrame();
                         var stopTime = Stopwatch.GetTimestamp();
                         m_instantUpdateTime = stopTime - startTime - _renderTime;
                         m_instantRenderTime = _renderTime;
+                        if (diagnostic != null)
+                        {
+                            // ExecuteFrame includes the synchronous host callback.
+                            // Exclude it exactly as the existing Debug Info does.
+                            var work = Math.Max(0, stopTime - startTime - _renderTime);
+                            diagnostic.Add(DiagnosticMetric.Frames);
+                            diagnostic.Add(DiagnosticMetric.InputTicks, startTime - inputStart);
+                            diagnostic.RecordGuestWork(work);
+                            diagnostic.Observe(DiagnosticGauge.GuestFrameTicks, bus.FrameTactCount);
+                            diagnostic.Observe(DiagnosticGauge.GuestClockMultiplier,
+                                diagnosticClock != null ? diagnosticClock.CpuClockMultiplier : 1);
+                        }
                     }
 
                     m_ula = null;

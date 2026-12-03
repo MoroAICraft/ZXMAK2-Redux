@@ -1,0 +1,52 @@
+ZXMAK2-Redux v102 TEST — source/build identity
+2026-11-23. Accepted/public version remains 0.99.
+
+Use the included FULL v102 source, not the dirty active branch.
+Parent full v101 Source SHA256:
+FD81D96F603EFE3178FF5889EB12D38FF05EE36BF65B7578313DA2D62AD3B9C9
+Parent Clean SHA256:
+AE1C7E11FA179C52628DC0AB737AC2C0050419E916EF6BD03D5085E3E636CD84
+Accepted source c453f270b30a777f49c48638a254c8f9fd522d38.
+Vendored OmniSound base 08ce287380b29acf8abc1eebeeff6ffdc924e876;
+only its native YM2203 bridge and delivered native DLL are changed.
+
+Read WORK_RULES/workspace/AGENTS/STATUS and run workspace_guard check.
+Build with VS2022 Build Tools and existing .NET Framework targeting packs:
+ MSBuild src\ZXVM.sln /t:Rebuild /m:1 /nr:false /p:UseSharedCompilation=false
+ /p:Configuration=Release "/p:Platform=Any CPU" /p:OutDir=ABSOLUTE_OUTPUT\
+The solution label Any CPU does NOT override explicit x86 EXE settings.
+Do not remove x86 or apply guessed CorFlags fixes.
+
+Native bridge: Zig 0.15.2, c++ -target x86-windows-gnu -shared -O2 -std=c++14
+ ymfm_opn_bridge.cpp ymfm_opn.cpp ymfm_ssg.cpp ymfm_adpcm.cpp -o omni_opn.dll
+in src/ZX-OmniSound/native/YmfmOpn. Exact prebuilt DLL is also included.
+tools/AudioV102/NativeSsgBuild.ps1 reproduces native differential checks.
+
+Compose runtime from exact v101 Clean, replacing ONLY:
+ ZXMAK2.exe
+ Lib/Managed/ZXMAK2.Hardware.dll
+ Lib/Managed/ZXMAK2.Host.WinForms.dll
+ Lib/Native/omni_opn.dll
+Other 33 EXE/DLL files are retained byte-for-byte. Test.exe is retained;
+do not indiscriminately replace every DLL from solution output.
+No framework upgrade, x64 migration, new AVX requirement or output API change.
+
+Current helpers: tools/AudioV102. Older tools retain historical labels/paths.
+Run scripts use owned scratch fixtures; review fixed workspace paths before
+reusing on another machine. Do not redirect them to working media.
+Performance and exact PCM/I/O modes are separate. Never compare timings of
+instrumented correctness with uninstrumented performance. Run alternating
+benchmarks sequentially without concurrent builds/tests/GUI playback.
+
+Required evidence: DAC event differential; native FM/SSG differential;
+memory/video/wait/interrupt equivalence; real Nedo/Omni/FXM; full ROM tape;
+card/Omni ownership tests; output recovery; SD/keyboard/portable regressions.
+CheckRuntimeArchitecture.ps1 (AudioV101) must pass 37 binaries; also launch
+the ACTUAL Clean EXE from foreign CWD. An x86 wrapper is not startup proof.
+Re-extract and rebuild the final source archive. Archive/source hash matches
+and test status belong in Verification/VERIFICATION.txt and FINAL_CHECKS.txt.
+
+PrepareKit.ps1 creates a new kit only, validates donor hashes and replaces
+exactly four binaries. It does not publish to GitHub, modify installations
+or delete old builds. Local registration uses workspace_guard publish then
+verify under K:/MoroAICraft-Releases. User acceptance remains separate.

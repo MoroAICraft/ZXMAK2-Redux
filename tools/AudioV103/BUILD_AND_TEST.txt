@@ -1,0 +1,39 @@
+ZXMAK2-Redux v103 TEST — exact source and reproduction
+
+The source ZIP is the complete authoritative snapshot. The dirty development
+HEAD is NOT this build. Extract to a new directory, never over an installation.
+VS2022 Build Tools / MSBuild, .NET Framework build targets from v102 are used.
+Run tools/Build.ps1 -Output <new-output-directory> from the extracted snapshot.
+Release Any CPU solution retains explicit x86 bootstrap/native-compatible entries.
+No new framework, DirectX version or CPU-instruction-set dependency is introduced.
+Two existing AllRules.ruleset/MinimumRecommendedRules.ruleset warnings are not new failures.
+
+Runtime assembly procedure:
+Extract the included Parent-v102 Clean (Rollback/ZXMAK2-Redux-v102-Clean.zip).
+Replace ONLY ZXMAK2.exe plus Lib/Managed/ZXMAK2.Hardware.dll,
+ZXMAK2.Host.dll, ZXMAK2.Engine.dll, ZXMAK2.Host.WinForms.dll with build outputs.
+Keep all other DLLs/resources/config templates exactly from v102.
+Native binaries are unchanged. Do not use an AnyCPU bootstrap with x86 dependencies.
+
+Local test scripts use guarded private task paths and preserved v100 fixtures.
+They are research/reproduction tooling, not portable end-user launchers.
+Adapt only private task paths if reproducing elsewhere; never pass a working
+runtime or mounted medium to a script that creates fixtures.
+
+tools/AudioV103/BuildAndValidate.ps1: build, arbiter, full memory oracle, DAC,
+19 sound-card/core suites, system/SD/keyboard/video, output/failure/diagnostic tests.
+tools/AudioV103/RunFinalExperiments.ps1: serial alternating true NedoOS/Omni141/FXM,
+exact PCM/CPU/RAM/I/O, card matrix, clocks, full-ROM tape, diagnostic overhead,
+native Sound and Time. No heavy tests/builds alongside benchmark measurements.
+tools/AudioV103/PrepareKit.ps1: exact parent hashes, five-binary allowlist,
+architecture gate, clean/source/rollback packaging. Does not publish GitHub.
+
+Nedo fixture: own fixed test copy from v102, not user media; frozen RTC/FAT.
+OmniPlayer 141 + Fuxoft Alla Turca FXM; actual clock is recorded (normally 14MHz).
+Synthetic matrix is NOT real-player coverage and executes GS idle ROM, not MOD.
+Performance mode excludes PCM hashing, callback hooks and native output; exact
+mode includes observation and must not be used as a speed comparison.
+Fixed affinity applies ONLY to the measurement child, not the distributed app.
+
+See VERIFICATION.txt / FINAL_CHECKS.txt for results and unperformed checks.
+Read WORK_RULES/workspace/STATUS before local packaging or registration.

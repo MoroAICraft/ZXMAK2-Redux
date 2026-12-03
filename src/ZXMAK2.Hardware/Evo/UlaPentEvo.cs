@@ -252,7 +252,10 @@ namespace ZXMAK2.Hardware.Evo
         {
             if (masterTact < 0) throw new ArgumentOutOfRangeException("masterTact");
             long elapsed = masterTact >= m_rasterOrigin ? masterTact - m_rasterOrigin : masterTact;
-            return (int)(elapsed % ActiveRaster.FrameMasterTacts);
+            int period = ActiveRaster.FrameMasterTacts;
+            // Most bus accesses are inside the current frame. No division is
+            // needed then; keep the original modulo for arbitrary timestamps.
+            return elapsed < period ? (int)elapsed : (int)(elapsed % period);
         }
 
         public bool IsFrameComplete(long masterTact)

@@ -1,0 +1,79 @@
+ZXMAK2-Redux v101 Audio Performance TEST — reproducibility
+2026-11-13. Test candidate; accepted/public version remains 0.99.
+
+SOURCE IDENTITY
+Accepted base c453f270b30a777f49c48638a254c8f9fd522d38.
+Immediate parent is the exact v100 full-source ZIP:
+FE7EDE2C6AD18DF76D05F83B0DE74330156C7AD44EDCC41BBEC493443242C6EC.
+Use the included FULL v101 source ZIP, not dirty codex/audio-v98 HEAD.
+ZX-OmniSound 08ce287380b29acf8abc1eebeeff6ffdc924e876 remains vendored.
+Current product changes and results: Verification/SOURCE_CHANGES.txt and
+VERIFICATION.txt. Historical tools/AudioV100 documents/scripts retain their
+original labels and paths; do not use their packaging script for v101.
+
+BUILD
+Read current workspace rules/status and run workspace_guard check first.
+Use VS2022 Build Tools with existing .NET Framework desktop targeting packs.
+From extracted source, use an absolute output path ending in a backslash:
+
+MSBuild src\ZXVM.sln /t:Rebuild /m:1 /nr:false /p:UseSharedCompilation=false
+ /p:Configuration=Release "/p:Platform=Any CPU" /p:OutDir=ABSOLUTE_OUTPUT_PATH\
+
+The solution configuration is still named Any CPU. The ZXMAK2 and Test
+executable projects explicitly target x86: this is required by the shipped
+ZXMAK2.Dependency/Managed DirectX/native dependencies. Do not remove or
+override that project setting. No post-build CorFlags mutation is used.
+Do not copy every rebuilt DLL into an installation.
+
+RUNTIME COMPOSITION
+Start from the exact v100 Clean ZIP, SHA256:
+363A5C63DE5D4B8C2D8853269FEDB85ECF79C668371BF476FA31FE1B98C30551.
+Replace ONLY these two binaries from the current build:
+ ZXMAK2.exe
+ Lib/Managed/ZXMAK2.Host.WinForms.dll
+The latter updates diagnostic UI and report version labels. All other 35 EXE/DLLs
+remain byte-identical to v100, including its verified Hardware optimization
+and the accepted Test.exe. The Test.csproj x86 correction applies to future
+rebuilds; a newly rebuilt Test.exe is not introduced into this runtime.
+
+The optional overlay for a COPY of 0.99/0.99 D1/v100 contains the complete
+six-file v101 set relative to accepted 0.99 (EXE plus Hardware/Engine/Host/
+Host.Presentation/Host.WinForms DLLs). Those six must be installed together
+in a disposable copy only, never mixed into the user's original installation.
+
+REQUIRED VERIFICATION
+Run tools/AudioV101/CheckRuntimeArchitecture.ps1 -Runtime ABSOLUTE_RUNTIME.
+Verify FileVersion 0.101.0.0 and the full binary inventory versus v100.
+This gate is necessary but not sufficient: launch the ACTUAL packaged
+ZXMAK2.exe from a foreign working directory using disposable configuration
+and media, verify the main window/VM and clean exit, not merely a live process
+or an x86 test wrapper. The v100 gap was that x86 probes worked even though
+its actual AnyCPU EXE failed on a 64-bit host. Preserve that distinction.
+Avoid registry changes and working-media references during smoke tests.
+Re-extract the final Clean ZIP and repeat the actual-entry-point check.
+Re-extract the full source ZIP, rebuild and repeat architecture validation.
+
+Existing v100 memory/video differential, real NedoOS/FXM PCM/CPU/timing and
+full-ROM tape results are inherited evidence for byte-identical components,
+not newly repeated tests. The SD follow-up supplement likewise belongs to
+v100. Record v101 checks separately. Source rebuilds must not silently replace
+the retained runtime binaries. Affected-PC/Windows 7/subjective audio acceptance
+must not be inferred from local startup or headless tests.
+
+PACKAGING
+tools/AudioV101/PrepareKit.ps1 -TaskRoot ABSOLUTE_V101_TASK_ROOT
+Only the approved task tmp/audio-v101-20261113 is accepted. Inputs:
+source/, built-final/, VERIFICATION.txt, SOURCE_CHANGES.txt, build-final.log, original
+registered v100 Clean/source/base/rollback and current architecture-gate helper.
+The script verifies donor hashes, preserves all non-replaced runtime files,
+copies current AudioV101 helpers into the source snapshot, invokes the gate
+on the exact staged runtime, then creates Clean/overlay/full-source/base/
+rollback archives and metadata. Existing kit/metadata causes failure; there
+is no cleanup, no installed-copy mutation and no automatic publication.
+Only the old V100_TEST_RU.txt in the newly extracted staging copy is removed
+and replaced by V101_TEST_RU.txt. Nothing in the immutable v100 kit is edited.
+
+Read the rules/status again before packaging or local registration. After
+independent archive/source/actual-EXE checks, use workspace_guard publish
+with category Builds and then workspace_guard verify at the returned K: path.
+Local registration is NOT GitHub publication or user acceptance.

@@ -21,10 +21,12 @@
  */
 using System;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Threading;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using ZXMAK2.Host.Interfaces;
+using ZXMAK2.Host.Services;
 using ZXMAK2.Host.WinForms.Tools;
 using ZXMAK2.DirectX;
 using ZXMAK2.DirectX.DirectSound;
@@ -190,14 +192,24 @@ namespace ZXMAK2.Host.WinForms.Mdx
                         }
                         _soundBuffer.Play(0, DSBPLAY_FLAGS.LOOPING);
                         _isAvailable = true;
-                        if (failed) Logger.Info("DirectSound output recovered.");
+                        if (failed)
+                        {
+                            Logger.Info("DirectSound output recovered.");
+                            var diagnostic = AudioDiagnostics.Current;
+                            if (diagnostic != null) diagnostic.Add(DiagnosticMetric.SoundRecoveries);
+                        }
                         failed = false;
 
                         var lastWrittenBuffer = -1;
                         do
                         {
                             // A lost device may stop notifications entirely.
-                            if (!_fillEvent.WaitOne(1000) && !_isFinished)
+                            var notified = _fillEvent.WaitOne(1000);
+                            var diagnostic = AudioDiagnostics.Current;
+                            if (diagnostic != null && !_isFinished)
+                                diagnostic.Add(notified ? DiagnosticMetric.SoundNotifications :
+                                    DiagnosticMetric.SoundNotificationTimeouts);
+                            if (!notified && !_isFinished)
                             {
                                 var status = _soundBuffer.Status;
                                 if ((status & DSBSTATUS.PLAYING) == 0 || (status & DSBSTATUS.BUFFERLOST) != 0)
@@ -212,6 +224,13 @@ namespace ZXMAK2.Host.WinForms.Mdx
                                 var writePos = i * rawBufferLength;
                                 int currentPlay, currentWrite;
                                 _soundBuffer.GetCurrentPosition(out currentPlay, out currentWrite);
+                                if (diagnostic != null)
+                                {
+                                    var capacity = _bufferCount * rawBufferLength;
+                                    diagnostic.Observe(DiagnosticGauge.NativeLeadBytes,
+                                        (currentWrite - currentPlay + capacity) % capacity);
+                                    diagnostic.Observe(DiagnosticGauge.RingBytes, capacity);
+                                }
                                 if (!IsSegmentWritable(writePos, rawBufferLength,
                                     currentPlay, currentWrite, _bufferCount * rawBufferLength))
                                 {
@@ -219,19 +238,25 @@ namespace ZXMAK2.Host.WinForms.Mdx
                                     // Do not overwrite it, or consume a queued frame
                                     // which can still be written to a safe segment.
                                     lastWrittenBuffer = i;
+                                    if (diagnostic != null) diagnostic.Add(DiagnosticMetric.SoundUnsafeSkips);
                                     continue;
                                 }
                                 if (!OnBufferRequest((uint*)hBuffer, _bufferSize))
                                 {
                                     NativeHelper.INITBLK((void*)hBuffer, 0, rawBufferLength);
                                 }
+                                var writeStarted = diagnostic != null ? Stopwatch.GetTimestamp() : 0;
                                 _soundBuffer.Write(writePos, (void*)hBuffer, rawBufferLength, DSBLOCK.None);
+                                if (diagnostic != null)
+                                    diagnostic.Add(DiagnosticMetric.SoundWriteTicks, Stopwatch.GetTimestamp() - writeStarted);
                                 lastWrittenBuffer = i;
                             }
                         } while (!_isFinished);
                     }
                     catch (Exception ex)
                     {
+                        var diagnostic = AudioDiagnostics.Current;
+                        if (diagnostic != null && !_isFinished) diagnostic.Add(DiagnosticMetric.SoundFailures);
                         if (!failed && !_isFinished) Logger.Error(ex);
                         failed = true;
                     }
@@ -293,9 +318,15 @@ namespace ZXMAK2.Host.WinForms.Mdx
 
         private bool OnBufferRequest(uint* pBuffer, int sampleCount)
         {
+            var diagnostic = AudioDiagnostics.Current;
             uint[] source;
             if (!_playQueue.TryDequeue(out source))
             {
+                if (diagnostic != null)
+                {
+                    diagnostic.Add(DiagnosticMetric.SoundUnderruns);
+                    diagnostic.Observe(DiagnosticGauge.QueueDepth, 0);
+                }
                 // Holding the last non-zero sample across an underrun creates a
                 // DC plateau followed by an audible click when emulation resumes.
                 // Ramp both channels to digital silence within this buffer.
@@ -315,6 +346,11 @@ namespace ZXMAK2.Host.WinForms.Mdx
             }
             try
             {
+                if (diagnostic != null)
+                {
+                    diagnostic.Add(DiagnosticMetric.SoundFramesConsumed);
+                    diagnostic.Observe(DiagnosticGauge.QueueDepth, _playQueue.Count);
+                }
                 fixed (uint* psrc = source)
                 {
                     NativeHelper.CPBLK(pBuffer, psrc, sampleCount * 4);
@@ -376,7 +412,14 @@ namespace ZXMAK2.Host.WinForms.Mdx
             {
                 return;
             }
-            WaitHandle.WaitAny(new[] { _frameEvent, _cancelEvent }, 40);
+            var diagnostic = AudioDiagnostics.Current;
+            var started = diagnostic != null ? Stopwatch.GetTimestamp() : 0;
+            var result = WaitHandle.WaitAny(new[] { _frameEvent, _cancelEvent }, 40);
+            if (diagnostic != null)
+            {
+                diagnostic.Add(DiagnosticMetric.SoundWaitTicks, Stopwatch.GetTimestamp() - started);
+                if (result == WaitHandle.WaitTimeout) diagnostic.Add(DiagnosticMetric.SoundWaitTimeouts);
+            }
         }
 
         public void CancelWait()
@@ -394,22 +437,43 @@ namespace ZXMAK2.Host.WinForms.Mdx
             {
                 throw new ArgumentNullException("frame");
             }
-            if (!_isAvailable || _isFinished) return;
+            var diagnostic = AudioDiagnostics.Current;
+            if (!_isAvailable || _isFinished)
+            {
+                if (diagnostic != null) diagnostic.Add(DiagnosticMetric.SoundUnavailable);
+                return;
+            }
             var buffer = LockBuffer();
             if (buffer == null && IsSynchronized)
             {
                 // This can occur when switching from unsynchronised playback.
                 WaitFrame(_bufferCount - 1);
-                if (!_isAvailable || _isFinished) return;
+                if (!_isAvailable || _isFinished)
+                {
+                    if (diagnostic != null) diagnostic.Add(DiagnosticMetric.SoundUnavailable);
+                    return;
+                }
                 buffer = LockBuffer();
             }
             if (buffer == null)
             {
+                if (diagnostic != null) diagnostic.Add(DiagnosticMetric.SoundPoolDrops);
                 return;
             }
+            var mixStarted = diagnostic != null ? Stopwatch.GetTimestamp() : 0;
             var srcBuffer = frame.GetBuffer();
+            if (diagnostic != null)
+                diagnostic.Add(DiagnosticMetric.MixerTicks, Stopwatch.GetTimestamp() - mixStarted);
             Array.Copy(srcBuffer, buffer, buffer.Length);
             UnlockBuffer(buffer);
+            if (diagnostic != null)
+            {
+                diagnostic.Add(DiagnosticMetric.SoundFramesQueued);
+                diagnostic.RecordPcmPublication();
+                diagnostic.Observe(DiagnosticGauge.QueueDepth, _playQueue.Count);
+                diagnostic.Observe(DiagnosticGauge.SampleRate, _sampleRate);
+                diagnostic.Observe(DiagnosticGauge.RingBytes, _bufferSize * 4 * _bufferCount);
+            }
             if (IsSynchronized)
             {
                 // Publish the completed frame BEFORE waiting. The old order

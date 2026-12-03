@@ -1,0 +1,64 @@
+ZXMAK2-Redux v100 investigation: upstream and hot-path provenance
+2026-11-13. Read-only investigation; no performance claim or release acceptance.
+
+Rules and source identity
+-------------------------
+Read WORK_RULES.md, _docs/workspace.json, project AGENTS.md and STATUS.md.
+Accepted 0.99: c453f270b30a777f49c48638a254c8f9fd522d38.
+Dirty codex/audio-v98 is NOT the accepted source and was not switched/reset.
+Original upstream: https://github.com/zxmak/ZXMAK2
+Read-only git ls-remote upstream refs/heads/master returned
+4964327bbf93063cefdf0036e00102c3ab8284d7 (2023-03-08).
+Local upstream/master and merge-base(c453f270,upstream/master) have that same SHA.
+No fetch, push, user-media changes or installed-emulator changes were performed.
+
+Ordinary AY comparison: upstream -> accepted 0.99
+-------------------------------------------------
+src/ZXMAK2.Hardware/General/AY8910.cs is unchanged.
+PsgChip.cs changes are the zero-noise-divider correction (max(1,value)*2)
+and a board-specific custom stereo-table setter; the synthesis loop is retained.
+AYCHRV adds initial Volume=50 and RejectDc=true.
+SoundDeviceBase retains the original DAC reconstruction algorithm. Additions
+include variable-frame-timing support and an opt-in host-rate PCM path; ordinary
+AY does not use that PCM path. The expensive rejected v83 FIR experiment is not
+an ancestor of accepted 0.99. The accepted v82 final wide mixer is downstream;
+the affected D1 reports measured only about 0.03 ms/frame in that final mixer.
+This does not prove all audio interactions are innocent. It establishes that
+ordinary AY's inner synthesis algorithm was not replaced by the recent work.
+
+BaseConf memory-timing candidates (NOT yet measured attribution)
+---------------------------------------------------------------
+Accepted MemoryPentEvo.cs CompleteMemoryAccess (approximately lines 751-815)
+calls Array.IndexOf(RomPages, read) for every memory completion, including RAM.
+PrepareDram/AdvanceDramIdle and ReserveDram simulate sequential DRAM cycles.
+MemoryPentEvo.GetVideoFetch computes a long remainder by frame length, then
+EvoRasterTiming.GetVideoFetch computes another long remainder plus a division
+and remainder by line length. Normal 573440 master tacts/frame correspond to
+approximately 143360 DRAM cycles/frame. This makes repeated 64-bit arithmetic
+a strong profiling target on the shipped x86 runtime, not a proven bottleneck.
+git blame identifies the DRAM loop and ROM lookup in B33 checkpoint
+14c249397122ba3978a5de3625ed3e7d12750de2, 2026-09-19, before v82 audio changes.
+Any optimization must preserve exact arbitration state, delays, memory values,
+mapping changes, clock ratios, raster epochs and reset/backward-time behavior.
+
+Earlier measurements and limits
+-------------------------------
+docs/history/OPTIMIZATION_V81_REPORT.md records real NedoOS/OmniPlayer 1.0.32
+PT3 at 14 MHz: 500 frames, medians 6074 ms (v80), 5998 ms (v81), about 12 ms/frame
+already before v82. Its TSFM/MoonSound configuration differs from current
+AY-only affected reports; this is historical context, not a controlled A/B.
+Upstream PentEvo uses fixed 71680-tact frames, without current clock/DRAM models.
+Current BaseConf uses 573440 master units and actual 3.5/7/14 MHz CPU ratios.
+Equal frame counts alone do not establish equal work. Use shared Spectrum or
+Pentagon workloads for upstream controls, and current BaseConf differential
+tests to prove a proposed optimization preserves timing and sound.
+
+Reproducible read-only evidence commands
+---------------------------------------
+git merge-base c453f270 upstream/master
+git ls-remote upstream refs/heads/master
+git diff upstream/master c453f270 -- src/ZXMAK2.Hardware/General/AY8910.cs
+git diff upstream/master c453f270 -- src/ZXMAK2.Hardware.Circuits/Sound/PsgChip.cs
+git diff upstream/master c453f270 -- src/ZXMAK2.Hardware/SoundDeviceBase.cs
+git blame c453f270 -L 580,598 -- src/ZXMAK2.Hardware/Evo/MemoryPentEvo.cs
+git blame c453f270 -L 750,769 -- src/ZXMAK2.Hardware/Evo/MemoryPentEvo.cs

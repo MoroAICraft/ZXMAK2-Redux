@@ -59,7 +59,7 @@ try {
     }
     Write-Output ('Menu bytes={0}, version buffers=#{1:X4}/#{2:X4}, formatter=#{3:X4}' -f $plain.Length,$confAddress,$bootAddress,($call+0x6000))
     if($Analyze){return}
-    foreach($slot in @(@($conf,'BaseConf Emu (ZXMAK2-Fork)'),@($boot,'Boot Emu (ZXMAK2-Fork)'))) {
+    foreach($slot in @(@($conf,'BaseConf Emu (ZXMAK2-Redux)'),@($boot,'Boot Emu (ZXMAK2-Redux)'))) {
         $offset=[int]$slot[0]
         if([Text.Encoding]::ASCII.GetString($plain,$offset,32) -ne 'NONE'.PadRight(32)){throw 'Version buffer differs'}
         [Array]::Copy([Text.Encoding]::ASCII.GetBytes($slot[1].PadRight(32)),0,$plain,$offset,32)

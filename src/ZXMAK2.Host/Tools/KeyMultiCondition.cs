@@ -37,7 +37,17 @@ namespace ZXMAK2.Host.Tools
         
         public bool Match(IKeyboardState state)
         {
-            return _conditions.All(arg=>arg.Match(state));
+            if (_conditions == null) throw new ArgumentNullException("source");
+            var array = _conditions as IKeyCondition[];
+            if (array != null)
+            {
+                for (int i = 0; i < array.Length; i++)
+                    if (!array[i].Match(state)) return false;
+                return true;
+            }
+            foreach (var condition in _conditions)
+                if (!condition.Match(state)) return false;
+            return true;
         }
 
         public static KeyMultiCondition Deserialize(XmlNode node)

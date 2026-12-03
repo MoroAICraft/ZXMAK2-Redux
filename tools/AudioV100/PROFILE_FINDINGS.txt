@@ -1,0 +1,117 @@
+v100 investigation: real NedoOS / archived OmniPlayer 141 / Alla Turca FXM
+2026-11-13. Research harness; no production callbacks or guest code changed.
+
+Source tools:
+  ProfileNedoProbe.cs, RunProfileNedo.ps1, RunTapeSlim.ps1
+Workspace:
+  tmp/audio-v100-20261113
+Accepted baseline: 0.99 / c453f270b30a777f49c48638a254c8f9fd522d38.
+
+Initial 300-frame real guest profile (baseline):
+  plain wall 3317.188ms; CPU 3250ms; mixer 3.396ms; GC 5/0/0.
+  sampled wall 3540.757ms; CPU 3531.250ms; mixer 3.372ms; GC 5/1/0.
+  Approximate wall overhead of this profiling run: +6.7%.
+  AYCHRV clock1773400, machine clock4/max8, sample44100.
+  AY BeginFrame 1.1733ms, EndFrame22.8555ms, data-port estimate1.722ms,
+  address-port estimate0.147ms, total roughly25.9ms/300 (~0.086ms/frame).
+  CompleteMemoryAccess:17104819 calls,16504 timed samples,3.1428ms sampled,
+  extrapolated3257.212ms/300. SyncCpuClock:24573453 calls,23842 samples,
+  extrapolated902.978ms/300. TapePreCycle7726326calls,estimated329.582ms.
+  These are inclusive raw sampled estimates with Stopwatch noise/overhead;
+  they MUST NOT be added or treated as exact exclusive attribution.
+  The profile identifies memory/bus callbacks as the next investigation target;
+  it does not itself prove a specific line is wrong or predict affected-PC gain.
+  The final mixer and actual AY synthesis are small in this workload.
+
+Initial independent-process plain/sample PCM and emulated tact fingerprints
+agreed, but RAM/IR differed. Production CMOS reads DateTime.Now and the mounted
+FAT exposes host creation/write timestamps, so full identity was NOT claimed.
+
+Strict baseline/candidate functional verification:
+  profile/baseline-frozen-functional-plain/profile.txt
+  profile/candidate-frozen-functional-plain/profile.txt
+  RunProfileNedo.ps1 -Root <workspace> -Variant baseline|candidate
+    -Mode plain -Name frozen-functional -Frames300 -HashIo -FreezeInputs
+  Own SD-copy creation/write timestamps normalized to2026-11-13 12:00:00.
+  Optional harness wrapper freezes only CMOS RTC input registers at that date;
+  it calls real handlers and retains selection/gates/keyboard/EEPROM behavior.
+  This deterministic external-input fixture is NEVER shipped as emulator code.
+  No guest program modification, instruction skip or tape trap is introduced.
+
+  PASS exact baseline/candidate after300frames:
+  PCM FNV64=14C7D47F8F31EE30
+  RAM SHA256=7BF826EA2367C2167B551599991D1EFF4D9990AA6107EBA2A8D4F37FA1D14279
+  Tact=1536819244 PC0038 AF0042 BC00F1 DE0000 HL0974 SP3FDA
+  IX2B00 IY024A IR3F15; AF2=47AC BC2=FFF6 DE2=D8F0 HL2=004F MW0038
+  IFF1=False IFF2=False IM1 HALTED=False
+  IOCount151996 IOHash24A156AE7D840B18 (includes port/value/handled/tact/PC).
+
+  Baseline wall3377.166ms/candidate1800.436ms are functional-instrumented
+  observations, not the primary performance benchmark. Root's separate
+  uninstrumented repeated timing is the appropriate performance evidence.
+
+Limits:
+  Headless real guest execution; no real DirectSound/UI/presentation pacing.
+  Archived Omni141 fixture, not a claim about every modern OmniPlayer release.
+  No affected laptop/desktop hardware or Windows7 verification here.
+  Only fixed300frames checked strictly; broader timing/memory/tape regression
+  results must accompany the final candidate. Working media never modified.
+
+Final staged candidate (new Engine/Host/Presentation/WinForms/Hardware and
+EXE version) repeated with diagnostics inactive: PASS same complete frozen
+300-frame fingerprints above. Log:
+  profile/candidate-final-frozen-functional-plain/profile.txt
+  An explicit line-by-line FINGERPRINT+CPU_STATE comparison passed against
+  the accepted baseline; this was not inferred from equal sound peaks.
+
+Final staged candidate tape verification (RunTapeSlim.ps1): PASS
+  tape-functional/{baseline,candidate}-{spectrum48,evo48}/run.txt
+  Original ROM LD-BYTES0556 called with generated header+1024byte payload,
+  tape.UseTraps=False. No instant loading; both require hundreds of pulseframes.
+  Spectrum48:706frames,49340919tacts,IO535916/hash7AA7AF8013BF17E3,
+    PCM622692samples/hash20ED62A2CF2F0086.
+  Evo48:688frames,394526714tacts,IO550061/hash90FDCEF7AC3634CE,
+    PCM606816samples/hashBB267019AF103B5F.
+  Both variants exactly match payload/header, PCM, I/O, frame count and tacts.
+  PayloadSHA=EF74284524D50D5A9011DDBF7476ADEC13F91628A813CC771C2344C01AD81935.
+  Success markerA5 in allfourruns.
+  Limit: direct RAM harness calls actualROM, not UI TapeLoad menu; headless
+  waveform verification, not livehostaudio/listening or actualspeed proof.
+
+Final staged controlled throughput and long fingerprint verification:
+  profile/baseline-controlled-timing-plain/profile.txt
+  profile/candidate-controlled-timing-plain/profile.txt
+  RunProfileNedo.ps1 -Root <workspace> -Variant baseline|candidate
+    -Mode plain -Name controlled-timing -Frames1000 -Rounds3 -FreezeInputs
+  ReuseFixture may point to an existing own profile fixture to avoid copying;
+  it is restricted to workspace/profile descendants. Originals are never used.
+  Fixed RTC and own FAT metadata, identical Wait300/start sequence, AY1773400,
+  machine clock4/max8, 44100Hz. No I/O trace, sampled hooks or D1 recording.
+  Each timed frame calculates the same final PCM FNV64 in both variants.
+  RAM hash and CPU fingerprint are outside the timed loop. Between rounds,
+  both variants execute the same120 guestframes/screenshot, excluded from time.
+  CPU affinity1/processHigh matches the earlier benchmark (process-local).
+  Serial runs: no other benchmark/build workload was scheduled in parallel.
+
+  Baseline1000-frame wall:11192.094 /11132.460 /11093.064ms.
+  Candidate1000-frame wall:5981.505 /5920.050 /5863.930ms.
+  Median per frame:11.132460 ->5.920050ms, reduction46.8217%, throughput1.8805x.
+  This PC/headless workload only; not a guaranteed affected-PC improvement.
+
+  PASS exact PCM+allRAM+CPUregs+tacts fingerprint in allthree rounds:
+  PCM:5031668732AF0DE1 /ED709B59D7593B27 /1B6842CDE2E8C876.
+  RAM:61B6302A86EE1E2CF0416109D41F783B6ED781EF70C8E770BA2105547A3805EF
+      21A4AA93FA1D96879A31DE621F9DC51D75525F9877BB11E4D0DA5A7A14A01424
+      DBCBE46404192F23014D3A47C5A1806E6AD56583DED1A2078F58AEEB552D2705
+  Tacts:1938227244 /2580480035 /3222732836.
+  Timed runs do not hash I/O; separate frozen300-frame test above checks it.
+
+Discarded ambiguous comparison (retained logs, not hidden):
+  candidate/diagnostics/ay-final-timing/guest.txt used ordinary RunGuest,
+  rounds5961/5899/5962ms but its one-frame capture/final PCM differed from
+  earlier baseline timing02/candidate timing01 before the timed phase already.
+  Track and profile hashes and harness source matched. Those runs did not fix
+  host RTC/FAT timestamps, and the exact earlier Wait argument was not retained.
+  Therefore they are NOT used to claim bit-identical workloads or identify a
+  production regression. The controlled three-round test above eliminates
+  those input/start ambiguities and proves final-candidate equality instead.

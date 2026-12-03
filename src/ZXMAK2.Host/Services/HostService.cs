@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Linq;
+using System.Diagnostics;
 using ZXMAK2.Host.Interfaces;
 using ZXMAK2.Host.Entities;
 
@@ -124,8 +125,15 @@ namespace ZXMAK2.Host.Services
             var timeSync = m_timeSync;
             var sound = m_sound;
             var video = m_video;
+            var diagnostic = AudioDiagnostics.Current;
+            if (diagnostic != null)
+            {
+                diagnostic.Observe(DiagnosticGauge.SyncSource, (int)SyncSource);
+                diagnostic.Observe(DiagnosticGauge.SampleRate, SampleRate);
+            }
             if (infoFrame.IsRefresh)
             {
+                if (diagnostic != null) diagnostic.Add(DiagnosticMetric.FrameRefreshes);
                 // request from UI, so we don't need sound and sync
                 if (video != null && videoFrame != null)
                 {
@@ -139,15 +147,24 @@ namespace ZXMAK2.Host.Services
             if (timeSync != null && (SyncSource == SyncSource.Time ||
                 (SyncSource == SyncSource.Sound && (sound == null || !sound.IsSyncSupported))))
             {
+                var started = diagnostic != null ? Stopwatch.GetTimestamp() : 0;
                 timeSync.WaitFrame();
+                if (diagnostic != null)
+                    diagnostic.Add(DiagnosticMetric.TimeWaitTicks, Stopwatch.GetTimestamp() - started);
             }
             if (video != null && videoFrame != null)
             {
+                var started = diagnostic != null ? Stopwatch.GetTimestamp() : 0;
                 video.PushFrame(infoFrame, videoFrame);
+                if (diagnostic != null)
+                    diagnostic.Add(DiagnosticMetric.VideoPushTicks, Stopwatch.GetTimestamp() - started);
             }
             if (sound != null && soundFrame != null)
             {
+                var started = diagnostic != null ? Stopwatch.GetTimestamp() : 0;
                 sound.PushFrame(infoFrame, soundFrame);
+                if (diagnostic != null)
+                    diagnostic.Add(DiagnosticMetric.SoundPushTicks, Stopwatch.GetTimestamp() - started);
             }
             var mediaRecorder = MediaRecorder;
             if (mediaRecorder != null && 

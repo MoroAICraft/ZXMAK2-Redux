@@ -589,18 +589,32 @@ namespace ZXMAK2.Hardware.Evo
         {
             if (m_gsCpu == null)
                 return;
+            // Local phase only: recomputed at every host sync, so reset/state
+            // loading needs no extra stored state. Preserve the exact 321-clock
+            // CPLD period without a 64-bit remainder on each GS instruction.
+            long interruptPhase = m_gsMaster % GsInterruptPeriod;
             while (m_gsMaster < target)
             {
                 // On reset the CPLD leaves INT inactive for one complete
                 // counter interval.  Later pulses start at each reload.
                 m_gsCpu.INT = m_gsMaster >= GsInterruptPeriod &&
-                    (m_gsMaster % GsInterruptPeriod) < GsInterruptLength;
+                    interruptPhase < GsInterruptLength;
                 var before = m_gsCpu.Tact;
                 m_gsInstructionMaster = m_gsMaster;
                 m_gsInstructionTact = before;
                 m_gsCpu.ExecCycle();
                 var elapsed = Math.Max(1L, m_gsCpu.Tact - before);
-                m_gsMaster += elapsed * GsMasterTicksPerCpuTact;
+                long advance = elapsed * GsMasterTicksPerCpuTact;
+                m_gsMaster += advance;
+                if (advance >= 0 && advance < GsInterruptPeriod &&
+                    interruptPhase >= 0 && m_gsMaster >= 0)
+                {
+                    int next = (int)interruptPhase + (int)advance;
+                    interruptPhase = next >= GsInterruptPeriod
+                        ? next - (int)GsInterruptPeriod : next;
+                }
+                else
+                    interruptPhase = m_gsMaster % GsInterruptPeriod;
             }
         }
 

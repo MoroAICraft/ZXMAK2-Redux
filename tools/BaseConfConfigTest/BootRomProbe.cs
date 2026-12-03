@@ -29,8 +29,8 @@ internal static class BootRomProbe
             bool conf=false,boot=false,web=false;
             foreach(var page in memory.RamPages)
             {
-                conf|=Contains(page,"BaseConf Emu (ZXMAK2-Fork)");
-                boot|=Contains(page,"Boot Emu (ZXMAK2-Fork)");
+                conf|=Contains(page,"BaseConf Emu (ZXMAK2-Redux)");
+                boot|=Contains(page,"Boot Emu (ZXMAK2-Redux)");
                 web|=Contains(page,"www.nedopc.com");
             }
             Check(conf && boot && web,"Guest boot did not unpack fork labels and NedoPC credit");

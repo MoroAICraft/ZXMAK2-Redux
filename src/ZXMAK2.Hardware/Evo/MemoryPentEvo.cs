@@ -455,7 +455,7 @@ namespace ZXMAK2.Hardware.Evo
             if (m_fddIoRamActive ||
                 !DOSEN ||
                 PEN2 ||
-                Array.IndexOf(RomPages, MapRead0000) < 0)
+                !IsRomPage(MapRead0000))
             {
                 return false;
             }
@@ -476,7 +476,7 @@ namespace ZXMAK2.Hardware.Evo
         {
             get
             {
-                return DOSEN && Array.IndexOf(RomPages, MapRead0000) >= 0;
+                return DOSEN && IsRomPage(MapRead0000);
             }
         }
 
@@ -517,10 +517,84 @@ namespace ZXMAK2.Hardware.Evo
         {
             private int blockRemaining, videoRemaining;
             private bool stallBlock;
+            // Exact cpuRequest=false specialization. One call is still one
+            // DRAM cend; no cycles, video grants or state transitions are skipped.
+            public void StepIdle(bool go, int bandwidth)
+            {
+                if (blockRemaining == 0)
+                {
+                    stallBlock = go && bandwidth == 3;
+                    if (go)
+                    {
+                        videoRemaining = ((1 << bandwidth) - 1) & 7;
+                        blockRemaining = 7;
+                    }
+                }
+                else
+                {
+                    if (videoRemaining != 0)
+                        videoRemaining--;
+                    blockRemaining--;
+                }
+            }
+            // Exact composition of consecutive cpuRequest=false transitions.
+            // Inside an existing eight-cycle block StepIdle ignores go and
+            // bandwidth: only its two counters decrease. Consume that prefix
+            // arithmetically; sample the gate again at every block boundary.
+            // The caller bounds this interval at the raster/table boundary.
+            public void AdvanceIdle(int cycles, byte[] table, int position,
+                int mask, int bandwidth)
+            {
+                while (cycles != 0)
+                {
+                    if (blockRemaining != 0)
+                    {
+                        int used = cycles < blockRemaining ? cycles : blockRemaining;
+                        videoRemaining = videoRemaining > used ? videoRemaining - used : 0;
+                        blockRemaining -= used;
+                        position += used;
+                        cycles -= used;
+                        if (cycles == 0) return;
+                    }
+                    bool go = (table[position] & mask) != 0;
+                    stallBlock = go && bandwidth == 3;
+                    if (go)
+                    {
+                        videoRemaining = ((1 << bandwidth) - 1) & 7;
+                        blockRemaining = 7;
+                    }
+                    position++;
+                    cycles--;
+                }
+            }
             public bool CanUseCpu(bool go, int bandwidth)
             {
                 return blockRemaining == 0 ? !go || bandwidth != 3 :
                     !stallBlock && videoRemaining != blockRemaining;
+            }
+            // Exact cpuRequest=true specialization. The grant and next state
+            // are the same as Step; no hardware clocks are combined or omitted.
+            public bool StepCpu(bool go, int bandwidth)
+            {
+                bool available;
+                if (blockRemaining == 0)
+                {
+                    available = !go || bandwidth != 3;
+                    stallBlock = go && bandwidth == 3;
+                    if (go)
+                    {
+                        videoRemaining = (1 << bandwidth) & 7;
+                        blockRemaining = 7;
+                    }
+                }
+                else
+                {
+                    available = !stallBlock && videoRemaining != blockRemaining;
+                    if (!available && videoRemaining != 0)
+                        videoRemaining--;
+                    blockRemaining--;
+                }
+                return available;
             }
             // 0=VIDEO, 1=CPU, 2=FREE, exactly as in RTL.
             public int Step(bool go, int bandwidth, bool cpuRequest)
@@ -550,6 +624,34 @@ namespace ZXMAK2.Hardware.Evo
         private int m_dramProfileMode, m_dramProfilePent;
         private EvoRasterTiming m_dramRaster;
         private long m_dramRasterOrigin;
+        // Immutable geometry only, not emulated arbiter state. Three gate bits
+        // share one byte per frame position (standard / wide / text). Tables
+        // are lazy per raster and never depend on the current memory mapping,
+        // epoch, video-mode register, or in-flight DRAM block quota.
+        private byte[][] m_videoFetchTables;
+
+        private byte[] GetVideoFetchTable(EvoRasterTiming raster)
+        {
+            if (m_videoFetchTables == null)
+                m_videoFetchTables = new byte[4][];
+            var table = m_videoFetchTables[raster.Mode];
+            if (table != null)
+                return table;
+            table = new byte[raster.FrameCycles];
+            for (int cycle = 0; cycle < table.Length; cycle++)
+            {
+                bool standard, wide, text; int unused;
+                // Keep the established raster arithmetic as the sole source
+                // of the lookup, including its interrupt-origin phase.
+                raster.GetVideoFetch(cycle, 3, 0, out standard, out unused);
+                raster.GetVideoFetch(cycle, 0, 0, out wide, out unused);
+                raster.GetVideoFetch(cycle, 6, 0, out text, out unused);
+                table[cycle] = (byte)((standard ? 1 : 0) |
+                    (wide ? 2 : 0) | (text ? 4 : 0));
+            }
+            m_videoFetchTables[raster.Mode] = table;
+            return table;
+        }
 
         internal void ActivateRaster(EvoRasterTiming timing, long masterOrigin)
         {
@@ -581,19 +683,61 @@ namespace ZXMAK2.Hardware.Evo
         {
             if (cycle < 0) throw new ArgumentOutOfRangeException("cycle");
             var raster = m_dramRaster ?? EvoRasterTiming.Normal;
-            long position = (cycle - m_dramRasterOrigin) % raster.FrameCycles;
-            if (position < 0) position += raster.FrameCycles;
-            raster.GetVideoFetch(position, m_dramProfileMode,
-                m_dramProfilePent, out go, out bandwidth);
+            int period = raster.FrameCycles;
+            long position = cycle - m_dramRasterOrigin;
+            // The ordinary path is already in this frame. Preserve the full
+            // signed remainder for rewinds, snapshots and boundary overruns.
+            if (position < 0 || position >= period)
+            {
+                position %= period;
+                if (position < 0) position += period;
+            }
+            int mode = m_dramProfileMode;
+            int mask = mode == 6 || mode == 7 ? 4 :
+                mode == 0 || mode == 2 ? 2 : 1;
+            go = (GetVideoFetchTable(raster)[(int)position] & mask) != 0;
+            bandwidth = mode == 3 && m_dramProfilePent != 2 ? 0 : 1;
         }
         private void AdvanceDramIdle(long masterTact)
         {
+            if (m_dramNextCycle * 4 + 3 >= masterTact) return;
+            if (m_dramNextCycle < 0) throw new ArgumentOutOfRangeException("cycle");
+            // Raster/profile cannot change inside this callback-free loop.
+            // Reuse geometry, but retain every emulated arbiter transition.
+            var raster = m_dramRaster ?? EvoRasterTiming.Normal;
+            int period = raster.FrameCycles;
+            long relative = m_dramNextCycle - m_dramRasterOrigin;
+            if (relative < 0 || relative >= period)
+            {
+                relative %= period;
+                if (relative < 0) relative += period;
+            }
+            int position = (int)relative;
+            var table = GetVideoFetchTable(raster);
+            int mode = m_dramProfileMode;
+            int mask = mode == 6 || mode == 7 ? 4 : mode == 0 || mode == 2 ? 2 : 1;
+            int bandwidth = mode == 3 && m_dramProfilePent != 2 ? 0 : 1;
+            long cycles = (masterTact >> 2) - m_dramNextCycle;
+            if (cycles > 0 && masterTact >= 0 &&
+                m_dramNextCycle <= (long.MaxValue - 3) / 4)
+            {
+                while (cycles != 0)
+                {
+                    int available = period - position;
+                    int part = cycles < available ? (int)cycles : available;
+                    m_dramArbiter.AdvanceIdle(part, table, position, mask, bandwidth);
+                    m_dramNextCycle += part;
+                    cycles -= part;
+                    position = 0;
+                }
+                return;
+            }
+            // Retain the previous arithmetic for abnormal/overflow timestamps.
             while (m_dramNextCycle * 4 + 3 < masterTact)
             {
-                bool go; int bandwidth;
-                GetVideoFetch(m_dramNextCycle, out go, out bandwidth);
-                m_dramArbiter.Step(go, bandwidth, false);
+                m_dramArbiter.StepIdle((table[position] & mask) != 0, bandwidth);
                 m_dramNextCycle++;
+                if (++position == period) position = 0;
             }
         }
         private void PrepareDram(long masterTact)
@@ -623,9 +767,10 @@ namespace ZXMAK2.Hardware.Evo
             {
                 bool go; int bandwidth;
                 GetVideoFetch(m_dramNextCycle, out go, out bandwidth);
-                bool available = m_dramArbiter.CanUseCpu(go, bandwidth);
                 long cycleBegin = m_dramNextCycle * 4;
-                m_dramArbiter.Step(go, bandwidth, true);
+                // With cpuRequest=true, Step selects CPU iff CanUseCpu did.
+                // Use that same decision instead of evaluating the arbiter twice.
+                bool available = m_dramArbiter.StepCpu(go, bandwidth);
                 m_dramNextCycle++;
                 if (available)
                 {
@@ -748,6 +893,47 @@ namespace ZXMAK2.Hardware.Evo
             m_dramBufferValid = false;
         }
 
+        private bool IsRomPage(byte[] page)
+        {
+            // byte[] uses reference equality. Avoid the generic equality
+            // comparer on every CPU memory transaction; deliberately do not
+            // cache mappings or membership, so replaced ROM arrays are seen
+            // immediately, just as with Array.IndexOf.
+            var pages = RomPages;
+            int length = pages.Length;
+            // Default PentEvo has 32 ROM slots. Fixed indices avoid loop and
+            // repeated variable bounds work in the x86 CLR. Read the actual
+            // slots on EVERY access; direct array replacement remains visible.
+            if (length == 32)
+                return ReferenceEquals(pages[31], page) || ReferenceEquals(pages[30], page) ||
+                    ReferenceEquals(pages[29], page) || ReferenceEquals(pages[28], page) ||
+                    ReferenceEquals(pages[27], page) || ReferenceEquals(pages[26], page) ||
+                    ReferenceEquals(pages[25], page) || ReferenceEquals(pages[24], page) ||
+                    ReferenceEquals(pages[23], page) || ReferenceEquals(pages[22], page) ||
+                    ReferenceEquals(pages[21], page) || ReferenceEquals(pages[20], page) ||
+                    ReferenceEquals(pages[19], page) || ReferenceEquals(pages[18], page) ||
+                    ReferenceEquals(pages[17], page) || ReferenceEquals(pages[16], page) ||
+                    ReferenceEquals(pages[15], page) || ReferenceEquals(pages[14], page) ||
+                    ReferenceEquals(pages[13], page) || ReferenceEquals(pages[12], page) ||
+                    ReferenceEquals(pages[11], page) || ReferenceEquals(pages[10], page) ||
+                    ReferenceEquals(pages[9], page) || ReferenceEquals(pages[8], page) ||
+                    ReferenceEquals(pages[7], page) || ReferenceEquals(pages[6], page) ||
+                    ReferenceEquals(pages[5], page) || ReferenceEquals(pages[4], page) ||
+                    ReferenceEquals(pages[3], page) || ReferenceEquals(pages[2], page) ||
+                    ReferenceEquals(pages[1], page) || ReferenceEquals(pages[0], page);
+            int i = 0;
+            for (; i <= length - 4; i += 4)
+                if (ReferenceEquals(pages[i], page) ||
+                    ReferenceEquals(pages[i + 1], page) ||
+                    ReferenceEquals(pages[i + 2], page) ||
+                    ReferenceEquals(pages[i + 3], page))
+                    return true;
+            for (; i < length; i++)
+                if (ReferenceEquals(pages[i], page))
+                    return true;
+            return false;
+        }
+
         public int CompleteMemoryAccess(ushort address, CpuMemoryAccess access,
             long masterTact, ref byte value)
         {
@@ -757,7 +943,7 @@ namespace ZXMAK2.Hardware.Evo
                 window == 2 ? MapRead8000 : MapReadC000;
             // Use the final mapping, after the memory/M1 handlers ran.
             // ROM does not use the DRAM arbiter, and invalidates the buffer.
-            if (Array.IndexOf(RomPages, read) >= 0)
+            if (IsRomPage(read))
             {
                 InvalidateMemoryBuffer();
                 return CombineContention(address, masterTact,

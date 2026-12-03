@@ -1,0 +1,75 @@
+v105 Audio Headroom TEST — verified candidate, final packaging,26.11.2026
+
+Exact base: private v104 checkpoint-checked-r3, not dirty active HEAD.
+Source SHA256 41767716DD1EE980F1F977AD149C929C7A98F2C933EC087825D3C8556A824E4A.
+Runtime SHA256 23D3CF237E800FE70BAB022F98A4DB036278800D431473FBEA05E6F456EA991D.
+Accepted/public remains0.99. v103 is the direct performance reference/rollback.
+Task: tmp/audio-v105-20261126. Sources there are authoritative for this TEST.
+
+Production changes versus v104:
+1. src/ZXMAK2.Hardware/Evo/MemoryPentEvo.cs:
+   Compose only consecutive idle arbiter steps within a selected DRAM block.
+   Preserve gate resampling at block/raster boundaries, quota, grants and timing.
+   Preserve old arithmetic fallback for unusual/overflow timestamps.
+   Straight reference comparisons for the default32ROMslots; other sizes retain
+   the previous loop. NO membership/mapping cache: array mutations remain visible.
+2. src/ZXMAK2/Properties/AssemblyInfo.cs:0.105.0.0 TEST label.
+3. src/ZXMAK2.Host.WinForms/Views/AudioDiagnosticsForm.cs: TEST label.
+4. src/ZXMAK2.Host.WinForms/Services/AudioDiagnosticReport.cs: label and exact
+   parent snapshot identity, separately from accepted0.99foundation.
+5. tools/AudioV100/Diagnostics/ReportProbe.cs: verify that metadata.
+Additional v105 runners/probes and documentation do not enter runtime.
+
+All native DLLs unchanged byte-for-byte. No chip core/clock/bank/volume/filter,
+CPU core/JIT, output API, queue depth, process priority or timer policy changes.
+GS execution was reviewed but not changed: no justified large shortcut added.
+
+Evidence and rejected alternative:
+Separate profile-source measured genuine NedoOS/OmniPlayer141 MOD/MIDI/OPL3.
+~35.3M idle transitions/300frames; almost all gaps1..4cycles, maximum7.
+Counters are measurement-only and NEVER copied into production source/runtime.
+Prefix-only shortcut was exact but did not show stable improvement; rejected.
+Retained composition + ROM32: preliminary3pairMOD ~2.8%mean vsv104.
+Evidence/check-idle-composition,check-idle-prefix,check-rom32 retain prototypes.
+
+Direct v103/v105 performance,3alternating pairs,2000frames each,1logicalCPU:
+              v103mean   v105mean   reduction   p99 reduction
+MOD/GS        6.502461   5.822323    10.460%     12.822%
+MIDI/UART     6.695459   5.874123    12.267%      7.716%
+OPL3          6.399949   5.719101    10.638%      6.918%
+Unitsms/frame; median of each run's statistic. All runs retained.
+Includes v104 improvements; percentages are NOT additive to v104.
+Headless real OS/player + guest render/chips/mix; excludesUI,DirectSound,syncwait.
+Normal priority. No concurrent build/load tests in benchmark window; user's
+pre-existing v103/browser apps were left untouched. This is NOT the remotei7.
+Allocations ~98.4..98.6%lower thanv103 fromv104; NOT an equivalent CPU speedup.
+25–30%target not reached. Remote stutter complaint remains open.
+
+Confirmed on final candidate:
+-1,098,400 arbiter composition/next-grant cases,all128states,widths0..3.
+-17,426,874 memory/raster/clock/mapping/NMI structural differential checks.
+-Final600frame actualMaxMOD/MIDI/OPL3 exact source/mixPCM,CPU,RAM,I/O,tacts v104.
+-Architecture37originalEXE/DLL checked; diagnostic190/566/70/46+1/60sec PASS.
+-53,650ROMidentity cases,204000clockcases;19card suites inclOmni/Moon.
+-13system+3Test,SD SPI6184/Refresh157,save/rollback/NMI/keyboard/video PASS.
+-FullROM tape48/Evo trapsOFF;exact52case14MHz+14case3.5+14case7 matrix PASS.
+-Actual600frameAYFXM/AYPT3/pairMOD/OmniMIDI/MoonMIDI/MaxSAA exact,varyingPCM.
+  NedoOS restoresclock4:these actualmusic runs are14MHz,NOT3.5/7MHz.
+  MissingWaiting4RobotPT3 explicitly replaced bySamples/AY-3-8910/Speccy2.pt3.
+  OmniMIDI usesMoonSoundchild;originalCSVFalsewasclassifieromission,not silence.
+-NativePCM/pause/resume/dispose PASS. ROMidle minute Sound0underrun;
+  Time1underrun,repeatv104/v105each1,errors/timeouts/recoveries0. Notmusicsoak.
+-OrdinaryEXE displayedERS/SDindicator,QuickBoot/WarmReset,closed normally.
+
+Later manual start succeeded:ordinaryEXE ALL_THAT.MOD onMax/GS, repeating.
+User reported10–15minutes listening without noticed problems;not full acceptance.
+Two60sGUI reports show3001frames each,0underruns/errors/timeouts,video+Sound;
+OFF interval between them. Detailed live/final GUI receipts retained.
+Full30min not claimed. FinalGUIpause/resume/format/close not rerun:window gone
+when user confirmed sufficient local test and asked to finish delivery.
+NOT covered:remotePC/Windows7/finalacceptance,actualNedomusic3.5/7,
+multiday/sleep/unplug matrix. Timeeventnotprovenharmless/startup. Complaintopen.
+Remaining:archive/independentbuild/localregistration. Exactcompletionreceipt
+must be present atVerification/IndependentRebuild/REBUILD_VERIFIED.txt.
+Detailed outcome:stagedkitVerification/RESULT_RU.txt,BUILD_AND_TEST.txt.
+No new accepted/public base, no GitHub action, no installation/media mutation.

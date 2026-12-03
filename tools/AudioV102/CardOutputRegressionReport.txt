@@ -1,0 +1,143 @@
+v102 card and output preservation checks, 2026-11-23
+=================================================
+
+Scope / provenance
+------------------
+Task root: L:/MoroAICraft/ZXMAK2-Redux/tmp/audio-v102-20261123
+Source: task root/source, exact v101 archive snapshot plus reviewed v102 changes.
+No installed emulator, user SD/media, global sound settings or GitHub changed.
+All runners create independent copies under task root/probes, preserving inputs
+and failed-run evidence. Timing emitted by old correctness probes is NOT an
+accepted performance comparison. The accepted/public version remains 0.99.
+
+Native duplicate-SSG removal
+---------------------------
+See NativeSsgReport.txt for exact build command, input/output hashes and evidence.
+Tested x86 native candidate SHA256:
+47D6DAC0D780A7A76695840006519589ECBDE1809F3EB36C81C1322E8D8C392B
+FM PCM/status differential: 4,862,656 samples, 5,000,385 assertions, PASS.
+Seeded event fuzz: 6,470,520 cumulative samples, 7,842,529 assertions, PASS.
+Raw SSG register/IO/reset shadow comparisons: 1,600,000, PASS.
+Original delivered v101 DLL and rebuilt original give identical test results.
+No upstream ymfm core, FM fidelity, audible managed PSG, timers, BUSY, IRQ,
+register interface, prescaler timing, clocks or FM SSG-EG behavior changed.
+
+Independent DAC change review
+-----------------------------
+SoundDeviceBase.cs reviewed SHA256:
+B69060846676DBC05B023E762E46B0E1E8E5A825803087457630186FA2356175
+Equal consecutive levels are removed only from the same nonempty queue. The
+first transition timestamp, monotonic guard, next-frame boundary and stable
+PCM publication buffer are retained. Reset/ApplyTimings and variable frame
+length handling clear or restore tails in accordance with queue ownership.
+Existing exact DAC test: 63,682 checks, zero errors; trace SHA256:
+5B86C02D37298B4337103A6CC44845A28BA1913C31F8DF8B749FFC2BBCDD4265
+Evidence: probes/dac/20261123-202644-1715/candidate.txt.
+
+All eight cards are retained
+----------------------------
+TurboSound FM Pro Rev. C; ZX-MultiSound Rev.A2; ZX-MultiSound Max;
+ZXM-MoonSound Rev.01; ZX OmniSound; ZXM-SoundCard Extreme Rev.03;
+ZX OPL3 (UR4QBP); NeoGS rev.C-VS. Ordinary AY/YM, beeper and Covox remain too.
+Omni must own one shared MoonSound OPL3/OPL4 core, not a second Max OPL3 core.
+Its seven child renderers plus own DAC remain eight gain slots, with the card
+gain applied once. Muting is not hardware disable: timers, phase, writes and
+NeoGS CPU/DMA must continue. SAA oversampling/default clock states and Extreme
+warm-reset behavior are unchanged. No extra sample-rate/quality reduction.
+
+Card regression suite (before final memory optimization)
+-------------------------------------------------------
+RunRegressions.ps1 performed 19 cases across two preserved runs:
+probes/regression-candidate-r1 and probes/regression-candidate-r2.
+Hardware.dll SHA256 at this stage:
+422E53269499BE6D2809C1981EB5158B5A15E0D53AA15D45A4818027E1A0E77F
+Native DLL is the tested 47D6... above.
+
+PASS: tsfm, multisound, max, moon, omni, omni-opl, midi, master-volume,
+soundcards, extreme, opl3, neogs, psg-zero, psg-routes, card-levels, held-dac,
+max-model, pcm-output and moonservice.
+Selected counts: SoundCards219; Extreme589886; Opl3 132335;
+PSG zero429873 (1782 cases); CardLevel88258; heldDAC15; MaxModel96;
+PcmOutput253628. NeoGS core/ROM1.11/DMA/microSD/VS1011 checks passed.
+Omni tests cover child ownership, mixed PSG/SAA/SounDrive/FM, PCM, NeoGS
+command consumption and 44.1/48/96kHz; not a claim of every musical workload.
+
+Historical golden mismatch, not suppressed silently:
+The old CardLevelProbe embeds a v97 Omni PCM hash. It also fails unchanged
+v101. Both frozen v101 and v102 produced the same full log, RMS2030.105174 and
+PCM SHA256 F2C3D9FB3FB76D29BD83E4B973212E0EF9FBFA94BB091171159AD3ECE5B679FE.
+The runner now accepts an explicit ExpectedOmniHash, uses the probe's existing
+skip-v97 option, AND independently requires the exact supplied v101 hash.
+Failed r1 evidence is retained; baseline-v101expect-r2 and candidate-r2 pass
+88258 checks with identical output, not an unconditional hash exemption.
+
+MoonService fixture:
+Only MoonService.bin extracted from K:/Download/moonservice_v03asrc.rar.
+probes/moonservice-fixture/MoonService.bin, 10451 bytes, SHA256:
+C5C7FCE3E2D68EC8F76BC63F3663CAFC83DB6A9B090A864374AE6FDADC5D30D3
+Original initialization/flash-ID routines passed: chip20, flashC2/AD.
+This is NOT the entire interactive RAM/ROM/update menu or TRD music playback.
+
+Final build repeat, not an extrapolation from the earlier binary:
+All19 cases above were repeated together and PASSED on final Hardware.dll
+21F512E7D264ABCE76C5328C147579B7F3983C7104E4CD7A764ACBC9842AC38E
+and tested native47D6..., using explicit frozen-v101 Omni PCM reference.
+Evidence: probes/regression-final-r3/logs/results.csv and per-case logs,
+input-manifest.csv includes exact binaries, resources and MoonService fixture.
+This final run includes the additional hoist/ROM4 memory change. No failures.
+
+Focused output checks
+---------------------
+RunOutputRegressions.ps1; probes/output-regression-r1.
+Mixer: exact packed stereo71,518,248 samples,40 cases, PASS. Rates22.05/44.1/
+48/96kHz; modern/legacy modes, quiet40s/resume, master levels, near-LSB and
+discarded-frame cases. Source-derived baseline/candidate comparison.
+Queue pacing: fixed mode for BOTH frozen v101 and candidate,225 checks each.
+Never use the old AudioV99 --expect-legacy assertion for this baseline.
+Cursor safety:7,259,637 checks, half-open/wrapped regions, rates/segment counts.
+Sound recovery:97 injected-boundary checks, bounded retry/shutdown, queue
+ownership, exact PCM resume, device-lost/write/position/start failures.
+These four tests do not open a native audio endpoint; fake device failure is
+not proof of real physical unplug/replug behavior.
+
+Final build native output checks
+-------------------------------
+Reserved native output window with parent, no overlapping GUI audio test.
+RunNativeMinute.ps1 creates a clean private runtime under
+probes/native-output-final-r1 and opens only the default DirectSound endpoint.
+Hardware.dll SHA256:
+21F512E7D264ABCE76C5328C147579B7F3983C7104E4CD7A764ACBC9842AC38E
+Native DLL SHA256 is 47D6... above, verified in copied input manifest.
+NativePlaybackProbe: PASS360/360 published frames; nonzero native-ring PCM;
+peak1000/32767; normal/delayed production/pause/resume; bounded queue;
+worker stopped on Dispose. No Windows device selection/volume change.
+LiveVmMinuteProbe: PASS automatic recording/stop/ZIP save in60.600363 seconds,
+61 samples including initial zero, clean built-in Spectrum48/no user media.
+Frames3031, queued3032, consumed3030. Underruns, unsafe skips, pool drops,
+unavailable, failures, recoveries, wait timeouts and notification timeouts0.
+Queue depth1..2;44.1kHz;14112-byte ring. Production/consumption boundary can
+leave two queued frames at capture end; no loss assertion follows from that.
+Report preserved in private runtime/Data/Logs/AudioDiagnostics/
+20261123-175020-7207f2dd/AudioDiagnostics-20261123-175020-7207f2dd.zip.
+These local native plumbing checks are not a musical or slow-PC comparison.
+
+Reproduction
+------------
+RunRegressions.ps1 -Runtime <task>/candidate/release
+ -WorkDirectory <task>/probes/NEW-UNUSED-DIRECTORY
+ -ExpectedOmniHash F2C3D9FB3FB76D29BD83E4B973212E0EF9FBFA94BB091171159AD3ECE5B679FE
+ -MoonServiceBinary <task>/probes/moonservice-fixture/MoonService.bin -Execute
+RunNativeMinute.ps1 -Runtime <task>/candidate/release
+ -WorkDirectory <task>/probes/ANOTHER-NEW-UNUSED-DIRECTORY
+Reserve a native audio window before the latter. Runners use .NET4 x86 csc.
+RunOutputRegressions.ps1 parameters/provenance are recorded in its commands
+and manifest files. All scripts live in source/tools/AudioV102.
+
+Limits
+------
+No affected remote PC/Windows7 run, subjective listening acceptance or
+end-to-speaker latency certification. No claim the reported stutter is closed.
+Card checks do not replace full MoonService UI RAM/ROM/update, arbitrary TRD
+music, every simultaneous Omni workload, real-device loss, or every board
+at3.5/7/14MHz. Parent records real NedoOS/tape/system/performance/actualEXE
+checks separately. Any failed or unrun case must remain explicit.

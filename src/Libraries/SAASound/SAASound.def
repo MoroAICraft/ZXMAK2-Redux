@@ -1,0 +1,21 @@
+; Research C ABI only. C++ factory export mangling is compiler-specific.
+EXPORTS
+newSAASND @1
+deleteSAASND @2
+SAASNDSetSoundParameters @5
+SAASNDWriteAddress @6
+SAASNDWriteData @7
+SAASNDWriteAddressData @8
+SAASNDClear @9
+SAASNDGetCurrentSoundParameters @11
+SAASNDGetCurrentBytesPerSample @12
+SAASNDGetBytesPerSample @13
+SAASNDGetCurrentSampleRate @14
+SAASNDGetSampleRate @15
+SAASNDGenerateMany @17
+SAASNDSetClockRate @20
+SAASNDSetSampleRate @21
+SAASNDSetOversample @22
+SAASNDSetHighpass @23
+SAASNDGenerateManySeparate @24
+SAASNDSetOutputMixerBitmask @50

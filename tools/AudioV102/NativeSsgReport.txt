@@ -1,0 +1,77 @@
+v102 isolated native duplicate-SSG experiment, 2026-11-23
+
+Production edit: src/ZX-OmniSound/native/YmfmOpn/ymfm_opn_bridge.cpp only.
+The shared bridge is used by TSFM Pro, MultiSound, Max, Extreme and OmniSound.
+The older native README's "only ZX OmniSound" statement is historical, not
+the current integration map (Hardware.csproj links OmniOpnFmRenderer.cs).
+
+The supported ymfm ssg_override replaces the native AY/SSG renderer which
+was calculated and discarded; audible managed PSGs are untouched.
+Override is installed BEFORE set_fidelity, allowing update_prescale to select
+resample_nop, which still advances the sample index needed by FM. The nine
+upstream ymfm source/header files remain byte-identical to v101.
+Native raw SSG register and I/O direction/read/write behavior is shadowed;
+FM SSG-EG operators are a different subsystem and remain unchanged.
+FM fidelity, averaging/resampling, clocks, timers, BUSY, IRQ, public C ABI,
+managed audio, sample rate, per-board volume and all card ports are unchanged.
+
+Compiler: Zig 0.15.2, x86-windows-gnu, shared, -O2, -std=c++14.
+No fast-math or CPU-specific architecture flags. Both isolated DLLs built
+with exactly the same compiler and flags; .NET 4 x86 native-load probe.
+Compiler path:
+C:/Users/Moro/.codex/tmp/omnisound-native-tools/zig-x86_64-windows-0.15.2/zig.exe
+
+Reproduction:
+NativeSsgBuild.ps1 -BaselineSource <exact v101 source> -CandidateSource
+<candidate source> -OutputDirectory <isolated native-ssg probe directory>
+Use -SkipBuild -Benchmark only with an exclusive parent-reserved timing slot.
+The script never installs a DLL into the emulator/runtime.
+
+Functional results (probes/native-ssg):
+1. Rebuilt original bridge vs candidate:
+   DIFFERENTIAL PASS samples=4862656 nonzero=3356861 assertions=5000385
+   hash=E095EF4F45A6203B
+   FUZZ PASS total_samples=6470520 nonzero=4850227 assertions=7842529
+   hash=C616CE698D483F21
+2. Delivered v101 native DLL vs independent original-bridge rebuild:
+   Same exact samples, assertion counts and hashes; no compiler-induced
+   behavioral difference in these tests.
+3. Private register-shadow probe compares unmodified ssg_engine against the
+   override via actual YM address/data writes: 1,600,000 readback comparisons
+   PASS, including both I/O directions and repeated resets.
+
+Coverage: all eight FM algorithms, all feedback/detune choices across cases,
+three active channels, key on/off and release, FM SSG-EG, timers A/B and CSM,
+BUSY and IRQ after every address/data action, live prescaler writes 2D/2E/2F,
+oscillator 2/3.5/4/8 MHz, host rate 22050/44100/48000/96000, midstream reset,
+varying generated block sizes vs single block, 20,000 deterministic random
+event groups. This is differential preservation, not a new hardware verdict.
+
+SHA256:
+baseline rebuilt omni_opn_baseline.dll
+EE8A6ADF982F39D0FE9D967F0BEECBCAE61EE300198FF9E6B2C79204BA0794DB
+candidate omni_opn_candidate.dll
+47D6DAC0D780A7A76695840006519589ECBDE1809F3EB36C81C1322E8D8C392B
+NativeSsgProbe.exe
+B8F8D7A609C0B239740145761B047D06A94EEF06180B9862D051257B193B4A56
+
+One serialized isolated benchmark was run after the DAC benchmark released
+its slot. Seven alternating baseline/candidate repeats, 6000 x 882 samples
+per DLL (120 emulated seconds, one native YM2203), with discarded warm-up.
+Local CPU: Intel Core i7-14700KF, 20 cores / 28 logical processors. No fixed
+affinity. The timing regime changed within the run; do NOT claim the printed
+unpaired -71% idle median as a valid controlled percentage. Raw milliseconds:
+idle baseline:453.066;452.611;452.315;750.127;798.524;798.051;799.687
+idle candidate:217.255;215.874;215.725;214.169;437.303;423.628;426.072
+active baseline:954.309;929.184;929.693;480.629;482.393;479.728;483.470
+active candidate:598.708;606.343;320.899;319.866;319.500;317.385;318.343
+Candidate is faster in every corresponding repeat; precise whole-emulator
+benefit is NOT established by this microbenchmark. CPU placement/power-state
+variation is a possible explanation for the regime change, not proven here.
+No further microbenchmark was run: parent reserved integrated profiling.
+
+Parent owns whole-VM A/B, card-route integration,
+actual startup/packaging tests and final decision whether to include.
+No installed emulator, working media, original v101 source or public release
+has been changed by this isolated experiment. It does not establish that the
+remote users' audio problem is solved.

@@ -30,6 +30,9 @@ namespace ZXMAK2.Host.WinForms.Views
         private readonly IResolver _resolver;
         private readonly BindingService _binding;
         private readonly ToolStripMenuItem _menuToolsQuickBoot = new ToolStripMenuItem();
+        private readonly ToolStripMenuItem _menuAudioDiagnostics = new ToolStripMenuItem("Audio diagnostics...");
+        private readonly AudioDiagnosticReport _audioDiagnostics = new AudioDiagnosticReport();
+        private AudioDiagnosticsForm _audioDiagnosticsForm;
         private readonly ToolStripMenuItem _menuEvoDisplayMode =
             new ToolStripMenuItem("EVO Display Mode");
         private readonly Timer _quickBootStateTimer = new Timer();
@@ -139,6 +142,29 @@ namespace ZXMAK2.Host.WinForms.Views
             _quickBootStateTimer.Tick += QuickBootStateTimer_OnTick;
             _quickBootStateTimer.Start();
             menuTools.DropDownOpening += MenuTools_OnDropDownOpening;
+            _menuAudioDiagnostics.Click += (sender, args) => ShowAudioDiagnostics();
+        }
+
+        private void ShowAudioDiagnostics()
+        {
+            if (_audioDiagnosticsForm == null || _audioDiagnosticsForm.IsDisposed)
+                _audioDiagnosticsForm = new AudioDiagnosticsForm(_audioDiagnostics, GetAudioDiagnosticMetadata);
+            if (!_audioDiagnosticsForm.Visible) _audioDiagnosticsForm.Show(this);
+            _audioDiagnosticsForm.Activate();
+        }
+
+        private IDictionary<string, string> GetAudioDiagnosticMetadata()
+        {
+            var model = DataContext as ZXMAK2.Host.Presentation.MainViewModel;
+            var result = model == null ? new Dictionary<string, string>() : model.GetAudioDiagnosticMetadata();
+            if (_host != null)
+            {
+                result["Host.Type"] = _host.GetType().FullName;
+                result["Host.SampleRate"] = _host.SampleRate.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                result["Host.SyncSource"] = _host.SyncSource.ToString();
+                result["Host.MediaRecorderActive"] = (_host.MediaRecorder != null).ToString();
+            }
+            return result;
         }
 
         private void InitializeEvoDisplayMenu()
@@ -888,6 +914,8 @@ namespace ZXMAK2.Host.WinForms.Views
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             Application.Idle -= OpenQueuedFile;
+            _audioDiagnostics.Stop();
+            _audioDiagnostics.WaitForSave(1000);
             base.OnFormClosed(e);
             try
             {
@@ -1909,6 +1937,10 @@ namespace ZXMAK2.Host.WinForms.Views
         private void MenuTools_OnDropDownOpening(object sender, EventArgs e)
         {
             UpdateQuickBootAvailability();
+            // Device reconfiguration clears Tools; restore the diagnostic entry
+            // without adding a command that would pause/reconfigure the machine.
+            if (!menuTools.DropDownItems.Contains(_menuAudioDiagnostics))
+                menuTools.DropDownItems.Add(_menuAudioDiagnostics);
         }
 
         private void UpdateQuickBootAvailability()

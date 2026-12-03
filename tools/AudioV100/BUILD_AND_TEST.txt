@@ -1,0 +1,85 @@
+ZXMAK2-Redux v100 Audio Performance TEST — reproducibility
+2026-11-13. Candidate only; accepted base remains public 0.99.
+
+SOURCE IDENTITY
+Accepted source: c453f270b30a777f49c48638a254c8f9fd522d38.
+Use the included complete candidate source ZIP, not dirty codex/audio-v98 HEAD.
+ZX-OmniSound 08ce287380b29acf8abc1eebeeff6ffdc924e876 is vendored unchanged.
+Source identity includes all files in the snapshot, not merely the base SHA.
+Verification/SOURCE_CHANGES.txt lists the actual product and diagnostic changes.
+
+BUILD
+Read current workspace rules/status and run workspace_guard check first.
+Build extracted source with VS2022 Build Tools and the existing .NET Framework
+desktop targeting packs. From the source root, use an absolute OutDir ending
+with a backslash:
+
+MSBuild src\ZXVM.sln /t:Rebuild /m:1 /nr:false /p:UseSharedCompilation=false
+ /p:Configuration=Release "/p:Platform=Any CPU" /p:OutDir=ABSOLUTE_OUTPUT_PATH\
+
+No new native/runtime dependency is introduced. Do not copy all rebuilt files
+into a user installation. The test runtime starts from exact accepted0.99 Clean
+and replaces these SIX binaries together:
+ ZXMAK2.exe
+ Lib/Managed/ZXMAK2.Hardware.dll
+ Lib/Managed/ZXMAK2.Engine.dll
+ Lib/Managed/ZXMAK2.Host.dll
+ Lib/Managed/ZXMAK2.Host.Presentation.dll
+ Lib/Managed/ZXMAK2.Host.WinForms.dll
+Other accepted binaries, resources, native libraries and defaults are preserved.
+
+FUNCTIONAL TESTS
+Use separate disposable runtimes, synthetic/copied media and saved logs only.
+Compile MemoryTimingDifferentialProbe.cs using Framework v4.0.30319 csc.exe:
+ /nologo /optimize+ /platform:x86 /target:exe
+ /out:ABSOLUTE_PROBE_EXE ABSOLUTE_SOURCE_FILE
+The old compiler requires absolute Windows backslash paths.
+Run the same compiled probe in separate processes for baseline and candidate:
+ MemoryTimingDifferentialProbe.exe ABSOLUTE_RUNTIME\Lib\Managed all
+The complete output, including fetch/edge/state hashes, must match exactly.
+Modes fetch, edge and state can be run independently. This is structural
+validation, not actual guest execution or a hardware sound acceptance test.
+
+tools/Optimization/RunRegressions.ps1 -Package ABSOLUTE_SCRATCH_PACKAGE
+expects package/release and package/diagnostics; create release/Data/Temp first.
+It recompiles tests against that runtime, runs bounded hardware tests and normal
+Test.exe. Do not use the unbounded /perf or /cpu modes. SD lifecycle/refresh
+export full synthetic images and need multiple gigabytes of scratch space;
+an out-of-space failure is not a functional pass. See VERIFICATION for any
+checks omitted or blocked in this particular run.
+Extra reflection probes: tools/BaseConfVideoTest/MidFrameVideoProbe-B40.cs and
+tools/BaseConfConfigTest/ConfigPortProbe-B35.cs. Compile /platform:x86, copy
+Test.exe.config as Probe.exe.config, run Probe.exe ABSOLUTE_RUNTIME\Lib\Managed.
+Resolve native DLLs using process-local runtime/Lib/Native, not system settings.
+
+Real guest tests: tools/AudioV100/RunProfileNedo.ps1 and supporting profile probe;
+tools/AudioV98/RunGuest.ps1 for PCM/CPU/video/IO comparisons; tools/AudioV100/
+RunTapeSlim.ps1 for actual impulse tape loading. Read each script's parameters
+and pass isolated paths explicitly; older default paths are historical.
+Never point a test script at working user media or a running emulator folder.
+
+PERFORMANCE
+Measure equal real NedoOS/player/FXM configurations in reversed-order pairs,
+with warmup and no competing builds/profilers. Do not quote concurrent functional
+Test.exe timings as performance. Instrumented component timing is attribution,
+not additive whole-frame cost. Final mixer time does not include AY synthesis.
+D1 counters: GuestWork is elapsed wall time excluding synchronous host callbacks;
+SoundPush includes Mixer and SoundWait. CPU100% means one logical-core equivalent.
+Compare affected-PC diagnostic ZIPs before claiming the reported issue is fixed.
+
+PACKAGING
+tools/AudioV100/PrepareKit.ps1 -TaskRoot ABSOLUTE_INVESTIGATION_ROOT
+assembles a NEW kit only. Preconditions: fresh source snapshot, built-final/,
+VERIFICATION.txt, SOURCE_CHANGES.txt, build-final.log and preserved accepted donors.
+It copies all AudioV100 source helpers into source/tools/AudioV100 BEFORE snapshot.
+No installation, active branch or accepted release is replaced. The script fails
+on existing kit/metadata rather than cleaning or overwriting them. It prepares
+runtime, Clean ZIP, six-file overlay for a COPY of0.99/0.99D1, source/base archives,
+text evidence and accepted0.99 rollback. Synthetic media/WAV/probe executables
+are not distributed in the runtime. Evidence is text/log only.
+
+After separate verification, register locally through workspace_guard publish
+with category Builds, then workspace_guard verify at the returned K: path.
+This is local release registration, NOT permission to publish on GitHub.
+User acceptance and promotion remain separate. Read Verification/VERIFICATION.txt
+for actual passed checks, out-of-space exclusions and affected-PC limitations.

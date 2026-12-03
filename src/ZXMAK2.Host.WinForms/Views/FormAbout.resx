@@ -124,7 +124,11 @@
     <value>True</value>
   </metadata>
   <data name="textBox1.Text" xml:space="preserve">
-    <value>Copyright 2001 - 2018 Alex Makeev
+    <value>ZXMAK2-Redux
+Continued development and project direction by Moro (MoroAICraft).
+Based on ZXMAK2 by Alex Makeev.
+
+Copyright 2001 - 2018 Alex Makeev
  
 ZXMAK2 is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by

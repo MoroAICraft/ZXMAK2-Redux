@@ -42,7 +42,21 @@ namespace ZXMAK2.Host.Tools
 
         public bool Match(IKeyboardState state)
         {
-            return _conditions.Any(arg => arg.Match(state));
+            if (_conditions == null) throw new ArgumentNullException("source");
+            // Deserialized bindings are arrays. Avoid a captured predicate and
+            // an enumerator on every frame, retaining order and short-circuiting.
+            var array = _conditions as IKeyCondition[];
+            if (array != null)
+            {
+                for (int i = 0; i < array.Length; i++)
+                    if (array[i].Match(state)) return true;
+                return false;
+            }
+            // Do not materialize arbitrary enumerables: their live/deferred
+            // semantics and disposal behavior are part of the existing API.
+            foreach (var condition in _conditions)
+                if (condition.Match(state)) return true;
+            return false;
         }
 
         public static KeyBinding Deserialize(XmlNode node)

@@ -78,7 +78,7 @@ namespace ZXMAK2.Host.WinForms.Views
             this.labelLogo.Name = "labelLogo";
             this.labelLogo.Size = new System.Drawing.Size(117, 33);
             this.labelLogo.TabIndex = 9;
-            this.labelLogo.Text = "ZXMAK2";
+            this.labelLogo.Text = "ZXMAK2-Redux";
             // 
             // pctLogo
             // 
@@ -92,32 +92,34 @@ namespace ZXMAK2.Host.WinForms.Views
             // lnkUrl
             // 
             this.lnkUrl.AutoSize = true;
-            this.lnkUrl.Location = new System.Drawing.Point(255, 51);
+            this.lnkUrl.Location = new System.Drawing.Point(93, 72);
             this.lnkUrl.Name = "lnkUrl";
             this.lnkUrl.Size = new System.Drawing.Size(174, 13);
             this.lnkUrl.TabIndex = 13;
             this.lnkUrl.TabStop = true;
-            this.lnkUrl.Text = "https://github.com/zxmak/ZXMAK2";
+            this.lnkUrl.Text = "https://github.com/MoroAICraft/ZXMAK2-Redux";
             this.lnkUrl.LinkClicked += new System.Windows.Forms.LinkLabelLinkClickedEventHandler(this.lnkUrl_LinkClicked);
             // 
             // textBox1
             // 
             this.textBox1.BorderStyle = System.Windows.Forms.BorderStyle.None;
-            this.textBox1.Location = new System.Drawing.Point(12, 91);
+            this.textBox1.Location = new System.Drawing.Point(12, 106);
             this.textBox1.Multiline = true;
             this.textBox1.Name = "textBox1";
             this.textBox1.ScrollBars = System.Windows.Forms.ScrollBars.Vertical;
-            this.textBox1.Size = new System.Drawing.Size(469, 138);
+            this.textBox1.Size = new System.Drawing.Size(469, 190);
             this.textBox1.TabIndex = 14;
             this.textBox1.Text = resources.GetString("textBox1.Text");
-            this.textBox1.WordWrap = false;
+            this.textBox1.WordWrap = true;
+            this.textBox1.ReadOnly = true;
+            this.textBox1.BackColor = System.Drawing.SystemColors.Window;
             // 
             // FormAbout
             // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.BackColor = System.Drawing.SystemColors.Window;
-            this.ClientSize = new System.Drawing.Size(497, 241);
+            this.ClientSize = new System.Drawing.Size(497, 308);
             this.Controls.Add(this.textBox1);
             this.Controls.Add(this.lnkUrl);
             this.Controls.Add(this.pctLogo);
@@ -134,7 +136,7 @@ namespace ZXMAK2.Host.WinForms.Views
             this.ShowIcon = false;
             this.ShowInTaskbar = false;
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
-            this.Text = "About ZXMAK2";
+            this.Text = "About ZXMAK2-Redux";
             ((System.ComponentModel.ISupportInitialize)(this.pctLogo)).EndInit();
             this.ResumeLayout(false);
             this.PerformLayout();

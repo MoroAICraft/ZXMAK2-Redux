@@ -1,0 +1,51 @@
+v100 Audio Performance TEST - retained D1 diagnostic probes
+
+Base c453f270b30a777f49c48638a254c8f9fd522d38 (accepted 0.99).
+Product diagnostics are inherited from the verified 0.99 D1 source.
+Only labels and three allowlisted AY settings were added for v100.
+The EXE AssemblyFileVersion is 0.100.0.0; AssemblyVersion remains0.0.0.0.
+No audio synthesis, mixer, sample-rate or queue algorithm changes are part
+of these diagnostic metadata edits.
+
+Run after the root's full candidate rebuild and runtime staging, not during
+performance measurements. Observe WORK_RULES.md and workspace_guard first.
+Use NEW disposable directories, never the installed emulator or user media.
+Compile with C:/Windows/Microsoft.NET/Framework/v4.0.30319/csc.exe
+ /nologo /optimize+ /platform:x86 and absolute source/output/reference paths.
+Copy the runtime Test.exe.config as Probe.exe.config for Lib/Managed probing.
+
+CollectorProbe.cs:
+ references ZXMAK2.Host.dll; atomic counters/capture/x86 concurrency.
+HostInstrumentationProbe.cs:
+ references ZXMAK2.Host.dll; fake host endpoints/unchanged dispatch.
+OutputCountersProbe.cs:
+ compile with candidate src/ZXMAK2.Host.WinForms/Mdx/DirectSound.cs and
+ tests/AudioV99/SoundRecoveryProbe99.cs; /unsafe /main:OutputCountersProbe;
+ references System.Drawing/System.Windows.Forms/Host/Logging as required.
+ Fake DirectX is provided by the existing SoundRecoveryProbe99 fixture;
+ do NOT reference real DirectX or Host.WinForms in this compilation.
+
+ReportProbe.cs:
+ references System.Drawing.dll, System.Windows.Forms.dll,
+ Lib/Managed/ZXMAK2.Host.dll, ZXMAK2.Host.WinForms.dll,
+ ZXMAK2.Host.Presentation.dll, ZXMAK2.Logging.dll, ZipLib.dll,
+ ZXMAK2.Mvvm.dll, ZXMAK2.Engine.dll.
+ Run: ReportProbe.exe --allow-own-fixtures --full60
+ Runtime directory name MUST contain report-probe and have no existing
+ Data/Logs/AudioDiagnostics entry. Include the complete candidate runtime:
+ AY metadata test loads actual Hardware and Hardware.Circuits by reflection.
+ The fixture constructs only the PSG chip and an uninitialized AY wrapper;
+ no bus, firmware, audio endpoint or mounted file is opened by that test.
+ Checks: title/versionbase, exact three-value AY export, real AY and AYCHRV
+ inheritance, absent/irrelevant devices, safe ZIP metadata, IO error/retry,
+ repeated recording, bounded auto-stop with no UI pump, hidden modeless form.
+
+LiveVmProbe.cs:
+ existing real Spectrum48 VM/native-output probe; include PortableBootstrap.cs
+ and /main:LiveVmProbe. Root coordinates any actual audio/endpoints.
+PerfVmProbe.cs:
+ existing VM-thread diagnostic-overhead probe; read its header for usage;
+ no simultaneous CPU-heavy work. This is NOT the real FXM benchmark.
+
+No D1 packaging script or old D1 user instructions were copied: v100 package,
+rollback, proof logs and user guidance are prepared separately by the root.

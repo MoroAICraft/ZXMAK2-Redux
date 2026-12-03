@@ -1,0 +1,29 @@
+v106: decision on one synthesis worker (not implemented)
+
+Same frozen NedoOS/OmniPlayer MUSIC006.SAA, MultiSound + standalone OPL3,
+14MHz/44100Hz/64x, 1500 frames. Counter timing uses Stopwatch frequency10MHz;
+native region includes P/Invoke, not a pure native CPU sample.
+
+v105 SAA: 18.27..18.40M ticks over1500frames = about1.22ms/frame.
+Exact-interval prototype: 3,542,022 ticks =0.2361ms/frame.
+Calls49,778; samples1,323,000; conversion51,040ticks=0.0034ms/frame.
+No reallocations. PCM, RAM, CPU/tacts identical to scalar baseline.
+1,160,419samples (87.7%) become available to the present renderer at EndFrame.
+The after-profile contains the same instrumented wrapper as the before-profile.
+These are local component costs, not the remote notebook's timings.
+
+A simple EndFrame-start-worker-join has almost no independent VM work left
+to overlap. An early-event queue would add ordering/lifetime/synchronization
+cost and cannot speculate past unseen register writes. The remaining0.236ms
+is only an upper bound on the removable serial cost, not a promised gain.
+An extra-frame pipeline would change latency and is outside this approval.
+
+Upstream SAA also has function-static post-filter state in GenerateMany;
+separate chip objects cannot simply be assumed independent for threading.
+That inherited behavior is preserved in this exact optimization, not silently
+changed as part of a worker experiment.
+
+Decision: retain sequential synthesis in v106. No thread/queue/priority/API or
+buffer-latency change. Reconsider only if a later measured workload leaves a
+large independent synthesis region and an explicit state-ownership solution.
+The existing audio output thread is unaffected. All cards remain available.

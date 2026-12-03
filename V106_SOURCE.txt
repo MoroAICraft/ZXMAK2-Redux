@@ -1,0 +1,25 @@
+ZXMAK2-Redux v106 / 0.106.0.0, accepted working base on2026-12-03.
+Publication imports the exact accepted v106 source and updates public documentation.
+The source ZIP asset preserves the original accepted snapshot unchanged; old
+TEST/status labels inside that archive describe its pre-acceptance history.
+Read docs/releases/0.106.md and docs/BUILDING.md for current release information.
+Execution of the staged plan was approved by the user on2026-12-02; the plan
+document retains its original proposal text as history, not the current status.
+Parent Source SHA256 E506851E42F7EABE5AB075E157E0F770B2A61BA3D588DDFDE4AE0BDBADC6EA13
+Accepted Source ZIP SHA256:
+83EC2EFDAEB77ADAD279D14D765C66EC431DC29ECB5F53C92E1C3D8A97A897C2
+The local kit's Verification/source-files.csv identifies every snapshot file.
+Older STATUS/history files inside this snapshot retain their historical text;
+current task evidence and results are in the kit's Verification directory.
+
+New production changes: exact SAA quiet-interval advancement, KeyBinding/
+KeyMultiCondition array loops, local GS IRQ phase; separately version/About and
+the two Redux text fields in the Evo menu ROM. No synth worker or quality cut.
+No other native library has been replaced. Native SAA source, scalar reference,
+licenses and portable build recipe are in src/Libraries/SAASound.
+Managed build: tools/Build.ps1 -Output <new absolute directory>.
+See kit Verification/BUILD_AND_TEST.txt for prerequisites and full limitations.
+tools/AudioV106 preserves the actual probes; orchestration paths refer to the
+private development fixture workspace and must not be aimed at working media.
+The kit contains no user's music/SD content, NedoOS or player fixture.
+Rollback requires a complete previous kit, not arbitrary DLL mixing.

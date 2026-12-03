@@ -1,0 +1,7 @@
+SAASound: Dave Hooper and Simon Owen; full BSD notice in ../Core/LICENCE.
+minIni: Copyright (c) CompuPhase, 2008-2020; Apache License 2.0.
+The full Apache 2.0 terms are reproduced in LLVM-libcxx.txt. The LLVM-specific
+exceptions there apply to LLVM, not to minIni. Original notices in minIni source
+are retained. Linked libc++/libc++abi/libunwind/compiler runtime from Zig use
+LLVM license terms; MinGW-w64 notices are reproduced in MinGW-w64.txt.
+No authors listed here endorse ZXMAK2-Redux.

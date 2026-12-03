@@ -16,9 +16,15 @@ namespace {
 constexpr uint32_t CHIP_CLOCK = 3500000;
 constexpr uint32_t CLOCKS_PER_NATIVE_SAMPLE = 24;
 
-class opn_bridge final : public ymfm::ymfm_interface {
+class opn_bridge final : public ymfm::ymfm_interface,
+                         public ymfm::ssg_override {
 public:
     opn_bridge() : m_chip(*this) {
+        // Audible SSG is rendered by the managed PSGs. Use ymfm's supported
+        // override rather than synthesizing and discarding it a second time.
+        // Install before set_fidelity(), which selects the no-op resampler;
+        // that resampler still advances the sample index used by FM clocks.
+        m_chip.ssg_override(*this);
         m_chip.set_fidelity(ymfm::OPN_FIDELITY_MIN);
         reset();
     }
@@ -73,6 +79,26 @@ public:
     }
 
 protected:
+    // Keep the native register/I/O contract even though this bridge exports
+    // FM/status only. SSG phase/noise/envelope live in the managed renderer;
+    // this override must not suppress YM2203 writes, BUSY or FM timers.
+    void ssg_reset() override { m_ssg_registers.reset(); }
+    uint8_t ssg_read(uint32_t regnum) override {
+        if (regnum == 0x0e && !m_ssg_registers.io_a_out())
+            return ymfm_external_read(ymfm::ACCESS_IO, 0);
+        if (regnum == 0x0f && !m_ssg_registers.io_b_out())
+            return ymfm_external_read(ymfm::ACCESS_IO, 1);
+        return m_ssg_registers.read(regnum);
+    }
+    void ssg_write(uint32_t regnum, uint8_t data) override {
+        m_ssg_registers.write(regnum, data);
+        if (regnum == 0x0e && m_ssg_registers.io_a_out())
+            ymfm_external_write(ymfm::ACCESS_IO, 0, data);
+        else if (regnum == 0x0f && m_ssg_registers.io_b_out())
+            ymfm_external_write(ymfm::ACCESS_IO, 1, data);
+    }
+    void ssg_prescale_changed() override { }
+
     void ymfm_set_timer(uint32_t number, int32_t duration) override {
         if (number >= 2) return;
         if (duration < 0) {
@@ -108,6 +134,7 @@ private:
         }
     }
 
+    ymfm::ssg_registers m_ssg_registers;
     ymfm::ym2203 m_chip;
     uint32_t m_input_clock = CHIP_CLOCK;
     timer_state m_timer[2];
