@@ -301,7 +301,7 @@ namespace ZXMAK2.Hardware.WinForms
             blockList.Enabled = !m_tape.IsPlay;
             btnUseTraps.Checked = m_tape.UseTraps;
             btnUseAutoPlay.Checked = m_tape.UseAutoPlay;
-            btnPlay.Enabled = !btnUseAutoPlay.Checked;
+            btnPlay.Enabled = m_tape.HasTape && !btnUseAutoPlay.Checked;
         }
 
         private bool checkContentDifferent(ListBox.ObjectCollection itemList, List<ITapeBlock> list)
@@ -360,7 +360,6 @@ namespace ZXMAK2.Hardware.WinForms
         private void btnAutoPlay_Click(object sender, EventArgs e)
         {
             m_tape.UseAutoPlay = btnUseAutoPlay.Checked;
-            btnPlay.Enabled = !btnUseAutoPlay.Checked;
         }
     }
 }

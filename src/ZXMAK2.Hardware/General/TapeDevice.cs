@@ -236,13 +236,28 @@ namespace ZXMAK2.Hardware.General
         public bool UseTraps
         {
             get { return m_trapsAllowed; }
-            set { m_trapsAllowed = value; OnConfigChanged(); }
+            set
+            {
+                if (m_trapsAllowed == value)
+                    return;
+                m_trapsAllowed = value;
+                OnConfigChanged();
+                OnTapeStateChanged();
+            }
         }
 
         public bool UseAutoPlay
         {
             get { return m_autoPlay; }
-            set { m_autoPlay = value; OnConfigChanged(); detectorReset(); }
+            set
+            {
+                if (m_autoPlay == value)
+                    return;
+                m_autoPlay = value;
+                detectorReset();
+                OnConfigChanged();
+                OnTapeStateChanged();
+            }
         }
 
         public ICommand ViewCommand

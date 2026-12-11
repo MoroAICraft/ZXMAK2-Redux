@@ -1,0 +1,35 @@
+Build and reproduce v107 Tape TEST
+
+Exact production source: Sources/ZXMAK2-Redux-v107-Tape-Test-Source.zip.
+Parent accepted v106 Clean/Source ZIPs are in Rollback / Sources.
+Use a NEW disposable source directory and a NEW runtime; never user installs/media.
+
+Managed build: VS2022 Build Tools with .NET desktop/MSBuild and targeting assemblies.
+From extracted source: powershell -File tools/Build.ps1 -Output <new-build-dir>
+No native rebuild: all 5 native DLLs are identical to accepted v106.
+Prepare runtime from parent v106 Clean ZIP. Replace ONLY ZXMAK2.exe and
+Lib/Managed/ZXMAK2.Hardware.dll, ZXMAK2.Hardware.WinForms.dll, ZXMAK2.Host.WinForms.dll.
+Retain all other accepted dependencies, ROMS.PAK, boot.zip and configs.
+
+Tools/TapeV107 contains exact preparation/build/test/packaging helpers for the
+original workspace; their fixed root/task paths document provenance, not portability
+of development helpers. Adapt their task path to your own disposable workspace.
+Runtime portability itself remains unchanged.
+
+Probes compile with C:/Windows/Microsoft.NET/Framework/v4.0.30319/csc.exe,
+/platform:x86 /optimize+ /r:System.Drawing.dll /r:System.Windows.Forms.dll,
+plus references to runtime/Lib/Managed/ZXMAK2*.dll and src/PortableBootstrap.cs.
+Copy Test.exe.config to each probe EXE.config; prepend runtime/Lib/Native to PATH.
+StateProbe generated-menu.tap output-directory: 51 checks expected.
+TapeMenuProbe quick(0/1) auto(0/1) toggle-L(0/1) output-directory tape|empty.
+Run all 4 quick/auto combinations with L=0. L=1 selects separate SD loader.
+RunPulseComparison.ps1: parent/candidate CALL0556 full-pulse load and exact
+payload/PCM/I/O/frame/tact comparison for ZX Spectrum 48 / ZX-Evo BSconf.
+RunRegressions.ps1: input, NMI, tape timing and inherited audio tests.
+CheckRuntimeArchitecture.ps1: distribution x86 gate.
+
+Archive verification: compare each ZIP entry to its SHA256 manifest after extracting
+into a new directory. Independently rebuild from the delivered Source ZIP, use
+the three rebuilt DLLs in a new accepted-v106 runtime and rerun StateProbe.
+No byte-identical managed rebuild claim: historical MSBuild embeds timestamps/MVID.
+Use source manifests and executed regression results, not DLL hashes alone.

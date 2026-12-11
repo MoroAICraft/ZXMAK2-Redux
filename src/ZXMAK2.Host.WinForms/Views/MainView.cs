@@ -565,6 +565,18 @@ namespace ZXMAK2.Host.WinForms.Views
 
         private void InitializeTapeMenu()
         {
+            // System renderer draws its small check bitmap at the top-left
+            // of a larger DPI-scaled image rectangle. Keep standard glyphs
+            // and system colors, but fit/center them in this dropdown only.
+            // An auto-generated dropdown inherits its owner's renderer even
+            // after setting Renderer. An explicitly owned menu keeps this one.
+            _tapeButton.DropDown = new ToolStripDropDownMenu
+            {
+                Renderer = new TapeMenuRenderer(),
+            };
+            if (components == null)
+                components = new Container();
+            components.Add(_tapeButton.DropDown);
             _tapeButton.DropDownItems.AddRange(new ToolStripItem[]
             {
                 _tapeLoadMenuItem,
@@ -579,6 +591,23 @@ namespace ZXMAK2.Host.WinForms.Views
                 new ToolStripSeparator(),
                 _tapePlayerMenuItem,
             });
+        }
+
+        private sealed class TapeMenuRenderer : ToolStripSystemRenderer
+        {
+            protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+            {
+                if (e.Image == null)
+                {
+                    base.OnRenderItemCheck(e);
+                    return;
+                }
+                var bounds = e.ImageRectangle;
+                bounds.Y = (e.Item.Height - bounds.Height) / 2;
+                ControlPaint.DrawMenuGlyph(e.Graphics, bounds, MenuGlyph.Checkmark,
+                    e.Item.Enabled ? SystemColors.MenuText : SystemColors.GrayText,
+                    Color.Transparent);
+            }
         }
 
         private void TapeButton_OnClick(object sender, EventArgs e)

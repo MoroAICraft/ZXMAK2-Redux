@@ -1,4 +1,4 @@
-# ZXMAK2-Redux 0.106
+# ZXMAK2-Redux 0.107
 
 ZXMAK2-Redux is a Windows emulator focused on ZX Evolution BaseConf. It models
 the machine as a configurable virtual system: processor, memory, firmware,
@@ -10,26 +10,36 @@ documentation. Registers, I/O ports, timing modes, board revisions and
 conflict rules are implemented from those specifications. The maintained
 configuration uses current compatible BIOS and ROM images.
 
-[Download 0.106](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/tag/v0.106) ·
-[Build from source](docs/BUILDING.md) · [Release notes](docs/releases/0.106.md) ·
+[Download 0.107](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/tag/v0.107) ·
+[Build from source](docs/BUILDING.md) · [Release notes](docs/releases/0.107.md) ·
 [Русское описание](#русское-описание)
 
 Maintained by **MoroAICraft**.
 
-## Audio improvements in 0.106
+## Tape controls in 0.107
 
-Since the previous public release, **0.99**, audio and engine optimizations have
+Quick Load and Auto Play now have correctly aligned standard check marks and
+stay synchronized with Tape Player. Manual Play remains disabled when no tape
+is inserted. For a TAP opened in the emulator, use **L. Emu tape load: off**,
+then **T. Tape load** in the ZX Evolution menu. Quick Load controls supported
+ROM loading traps; Auto Play controls automatic tape start. With Auto Play off,
+start the tape manually. **L: on** is a separate guest SD TAP loader, not Quick Load.
+
+## Audio improvements retained from 0.106
+
+Since **0.99**, cumulative audio and engine optimizations have
 reduced redundant calculations, allocations and copies across AY/YM, SAA,
 MOD/General Sound, MIDI and FM/OPL playback. Direct local AY/SAA control tests
 showed **about 60% less frame-preparation time**; gains vary with the workload.
 Audio accuracy, timing and all sound cards, including OmniSound, are retained.
 
-Stutter-free playback was confirmed on the previously affected **Core i7-3540M
+For v106, stutter-free playback was confirmed on the previously affected **Core i7-3540M
 3.00 GHz / 8 GB RAM / Windows 10 Enterprise LTSC 2021** laptop.
 Audio diagnostics are available from Tools. About and the ZX Evolution boot menu
 use Redux branding.
 
-See the [0.106 release notes](docs/releases/0.106.md) for measurements and test scope.
+These are retained v106 results, not a new speedup or laptop test of v107.
+See the [release notes](docs/releases/0.107.md) for measurements and test scope.
 
 ## Screenshots / Скриншоты
 
@@ -117,11 +127,11 @@ pending changes, the emulator offers to save or discard them first.
 **Save SD session as image...** exports the virtual card to an image file.
 **Eject SD Card** unmounts the card, with a prompt for unsaved changes.
 
-## Download ZXMAK2-Redux 0.106
+## Download ZXMAK2-Redux 0.107
 
-[Clean ZIP — portable emulator](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/download/v0.106/ZXMAK2-Redux-0.106-Clean.zip) ·
-[Source ZIP — complete source](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/download/v0.106/ZXMAK2-Redux-0.106-Source.zip) ·
-[Release 0.106](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/tag/v0.106)
+[Clean ZIP — portable emulator](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/download/v0.107/ZXMAK2-Redux-0.107-Clean.zip) ·
+[Source ZIP — complete source](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/download/v0.107/ZXMAK2-Redux-0.107-Source.zip) ·
+[Release 0.107](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/tag/v0.107)
 
 1. Download **Clean** to start with default settings.
 2. Extract the entire folder to a writable location. Keep EXE, DLL, Config and Resources together.
@@ -154,7 +164,7 @@ Earlier engineering records remain available in `docs/history` and Git history.
 
 ## Русское описание
 
-**ZXMAK2-Redux 0.106** — эмулятор для Windows, ориентированный на ZX Evolution BaseConf.
+**ZXMAK2-Redux 0.107** — эмулятор для Windows, ориентированный на ZX Evolution BaseConf.
 Машина моделируется как настраиваемая виртуальная система: процессор, память,
 прошивки, накопители, видеорежимы и платы расширения меняются прямо в
 эмуляторе.
@@ -166,9 +176,18 @@ Earlier engineering records remain available in `docs/history` and Git history.
 
 Разработка: **MoroAICraft**.
 
-### Улучшения звука в 0.106
+### Управление лентой в 0.107
 
-После предыдущего опубликованного выпуска **0.99** комплексно оптимизированы
+Обычные галочки Quick Load и Auto Play выровнены и синхронизированы с Tape Player.
+Ручной Play недоступен без вставленной ленты. Для TAP, открытой в эмуляторе,
+нужен **L. Emu tape load: off**, затем **T. Tape load** в меню ZX Evolution.
+Quick Load управляет поддерживаемыми перехватами ROM-загрузчика, Auto Play —
+автоматическим запуском ленты. При выключенном Auto Play нажмите Play вручную.
+**L: on** — отдельный гостевой загрузчик TAP с SD, а не Quick Load.
+
+### Улучшения звука, сохранённые из 0.106
+
+Начиная с **0.99**, комплексно оптимизированы
 звук и движок: уменьшены лишние вычисления, выделения памяти и копирования
 при воспроизведении AY/YM, SAA, MOD/General Sound, MIDI и FM/OPL.
 Прямые локальные контрольные тесты AY/SAA показали **около 60% сокращения времени
@@ -176,11 +195,12 @@ Earlier engineering records remain available in `docs/history` and Git history.
 тайминги и все звуковые платы, включая OmniSound, сохранены.
 
 На ранее проблемном ноутбуке **Core i7-3540M 3,00 ГГц / 8 ГБ RAM /
-Windows 10 Enterprise LTSC 2021** подтверждено воспроизведение без заиканий.
+Windows 10 Enterprise LTSC 2021** в v106 подтверждено воспроизведение без заиканий.
 Диагностика звука доступна в Tools. About и начальное меню ZX Evolution
 оформлены как Redux.
 
-Измерения и границы проверок: [описание выпуска 0.106](docs/releases/0.106.md).
+Это результаты v106, не новый прирост скорости или новый тест ноутбука на v107.
+Измерения и границы проверок: [описание выпуска 0.107](docs/releases/0.107.md).
 
 ### Возможности ZX Evolution BaseConf
 
@@ -240,11 +260,11 @@ YRW801-M ROM; в комплект он не входит.
 **Save SD session as image...** сохраняет виртуальную карту в файл образа.
 **Eject SD Card** отключает карту с запросом о несохранённых изменениях.
 
-### Скачать ZXMAK2-Redux 0.106
+### Скачать ZXMAK2-Redux 0.107
 
-[Чистая сборка ZIP](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/download/v0.106/ZXMAK2-Redux-0.106-Clean.zip) ·
-[Полные исходники ZIP](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/download/v0.106/ZXMAK2-Redux-0.106-Source.zip) ·
-[Страница релиза 0.106](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/tag/v0.106)
+[Чистая сборка ZIP](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/download/v0.107/ZXMAK2-Redux-0.107-Clean.zip) ·
+[Полные исходники ZIP](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/download/v0.107/ZXMAK2-Redux-0.107-Source.zip) ·
+[Страница релиза 0.107](https://github.com/MoroAICraft/ZXMAK2-Redux/releases/tag/v0.107)
 
 Скачайте **Clean** для запуска с исходными настройками. Распакуйте целую папку в доступное для записи место и
 запустите `ZXMAK2.exe`. Нужна Windows и .NET Framework 4.6.2 или новее;
@@ -258,7 +278,7 @@ TRD/SCL/TAP/SNA открываются через Windows **«Открыть с 
 
 Рабочие диски, музыка и сохранённые сеансы пользователя не включены. Предыдущую
 установку сохраняйте отдельно для отката; не смешивайте DLL разных версий.
-Изменения звука и ограничения: [примечания к 0.106](docs/releases/0.106.md).
+Изменения и ограничения: [примечания к 0.107](docs/releases/0.107.md).
 Исходники и инструкции сборки: [BUILDING.md](docs/BUILDING.md).
 
 ## History

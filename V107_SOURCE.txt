@@ -1,0 +1,16 @@
+ZXMAK2-Redux v107 / 0.107.0.0, selected for publication on 2026-12-12.
+The 2026-12-11 verified Tape TEST binaries/source are promoted unchanged.
+Frozen from accepted v106 Source ZIP:
+83EC2EFDAEB77ADAD279D14D765C66EC431DC29ECB5F53C92E1C3D8A97A897C2.
+Production delta: 4 files, tape menu layout, tape setting change notifications,
+empty Tape Player Play guard, EXE FileVersion 0.107.0.0.
+V106_SOURCE.txt and tools/AudioV106 are retained parent/history evidence only.
+Current build instructions: docs/BUILDING.md.
+Current release notes: docs/releases/0.107.md.
+Detailed original test evidence: docs/releases/V107_TAPE_TEST_RU.txt and
+V107_BUILD_AND_TEST.txt retain their pre-publication TEST wording as history.
+Source ZIP SHA256: 64AA018C728560CBF874A444428D79F145B7AA355528F0520DBE08960A6D37D8.
+Clean ZIP SHA256: 1E4DEFA44596E0643162C9543499238D00B0B678CC1BE404CDC9C60C1345C456.
+The uploaded source snapshot retains its original TEST labels unchanged;
+this repository has updated release documentation, with identical production code.
+Publication selection does not imply a new listening/hardware test of v107.
