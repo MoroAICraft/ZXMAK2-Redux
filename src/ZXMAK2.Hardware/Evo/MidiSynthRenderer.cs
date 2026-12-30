@@ -147,21 +147,9 @@ namespace ZXMAK2.Hardware.Evo
                 m_pcm = new short[samples * 2];
             if (m_synth != IntPtr.Zero)
                 Native.Render(m_synth, m_pcm, samples);
-            for (int i = 0; i < samples; ++i)
-            {
-                int left = m_synth == IntPtr.Zero ? 0 : m_pcm[i * 2];
-                int right = m_synth == IntPtr.Zero ? 0 : m_pcm[i * 2 + 1];
-                double gain = Volume / 100D;
-                WritePcmSample(m_renderSample + i,
-                    Clamp16((int)(left * gain)),
-                    Clamp16((int)(right * gain)));
-            }
+            WriteStereoPcm(m_renderSample, m_synth == IntPtr.Zero ? null : m_pcm,
+                samples, Volume);
             m_renderSample = target;
-        }
-
-        private static short Clamp16(int value)
-        {
-            return (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, value));
         }
 
         private static class Native

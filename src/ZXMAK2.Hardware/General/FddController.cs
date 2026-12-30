@@ -250,19 +250,27 @@ namespace ZXMAK2.Hardware.General
                 var currentDrive = drive;
                 m_openDriveCommands[drive] = new FddMediaCommand(
                     arg => OpenDriveCommand_OnExecute(currentDrive, arg),
-                    MediaCommand_OnCanExecute,
+                    arg => HostDriveAvailable(currentDrive) && MediaCommand_OnCanExecute(arg),
                     string.Format("Load FDD {0}:...", (char)('A' + drive)),
                     MediaCommandAction.Load,
                     drive);
                 m_ejectDriveCommands[drive] = new FddMediaCommand(
                     arg => EjectDriveCommand_OnExecute(currentDrive, arg),
-                    MediaCommand_OnCanExecute,
+                    arg => HostDriveAvailable(currentDrive) && MediaCommand_OnCanExecute(arg),
                     string.Format("Eject FDD {0}:", (char)('A' + drive)),
                     MediaCommandAction.Eject,
                     drive);
                 bmgr.AddCommandUi(m_openDriveCommands[drive]);
                 bmgr.AddCommandUi(m_ejectDriveCommands[drive]);
             }
+        }
+
+        protected virtual bool HostDriveAvailable(int drive) { return true; }
+
+        protected virtual bool LoadHostDisk(int drive, string path)
+        {
+            MountFloppy(drive, path, false);
+            return true;
         }
 
         private bool MediaCommand_OnCanExecute(object arg)
@@ -273,7 +281,7 @@ namespace ZXMAK2.Hardware.General
 
         private void OpenDriveCommand_OnExecute(int drive, object arg)
         {
-            if (!MediaCommand_OnCanExecute(arg))
+            if (!HostDriveAvailable(drive) || !MediaCommand_OnCanExecute(arg))
             {
                 return;
             }
@@ -297,7 +305,7 @@ namespace ZXMAK2.Hardware.General
                     throw new InvalidDataException("Unsupported floppy image format");
                 }
 
-                MountFloppy(drive, dialog.FileName, false);
+                if (!HostDriveAvailable(drive) || !LoadHostDisk(drive, dialog.FileName)) return;
                 m_openDriveCommands[drive].NotifyExecutedSuccessfully();
             }
             catch (Exception ex)
@@ -312,6 +320,7 @@ namespace ZXMAK2.Hardware.General
         {
             try
             {
+                if (!HostDriveAvailable(drive)) return;
                 EjectFloppy(drive);
                 m_ejectDriveCommands[drive].NotifyExecutedSuccessfully();
             }

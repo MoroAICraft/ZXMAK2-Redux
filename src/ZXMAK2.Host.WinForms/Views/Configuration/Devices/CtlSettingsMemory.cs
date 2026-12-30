@@ -1,5 +1,6 @@
 ﻿using System;
 using ZXMAK2.Hardware;
+using ZXMAK2.Hardware.TsConf;
 using ZXMAK2.Host.Interfaces;
 using ZXMAK2.Engine;
 using ZXMAK2.Engine.Interfaces;
@@ -17,19 +18,29 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
         public CtlSettingsMemory()
         {
             InitializeComponent();
-            BindTypeList();
         }
 
         private void BindTypeList()
         {
             cbxType.Items.Clear();
+            bool ts = m_device is MemoryTsConf;
+            cbxType.Enabled = !ts;
             foreach (var bdd in DeviceEnumerator.SelectByType<IMemoryDevice>())
             {
+                if ((bdd.Type == typeof(MemoryTsConf)) != ts) continue;
                 cbxType.Items.Add(bdd);
             }
             cbxType.Sorted = true;
 
             cbxRomSet.Items.Clear();
+            cbxRomSet.Enabled = !ts;
+            lblRomSet.Text = ts ? "Hardware configuration" : "ROM-set:";
+            if (ts)
+            {
+                cbxRomSet.Items.Add("Standard IDE (BIOS test)");
+                cbxRomSet.SelectedIndex = 0;
+                return;
+            }
             foreach (var name in RomPack.GetRomSetNames())
             {
                 cbxRomSet.Items.Add(name);
@@ -42,6 +53,7 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
             m_bmgr = bmgr;
             m_host = host;
             m_device = device;
+            BindTypeList();
 
             var busDevice = (BusDeviceBase)device;
             cbxType.SelectedIndex = -1;
@@ -62,6 +74,7 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
 
         public override void Apply()
         {
+            if (m_device is MemoryTsConf) return;
             var bdd = (BusDeviceDescriptor)cbxType.SelectedItem;
 
             var memory = m_bmgr.FindDevice<IMemoryDevice>();
@@ -82,6 +95,11 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
 
         private void cbxType_SelectedIndexChanged(object sender, EventArgs e)
         {
+            if (m_device is MemoryTsConf)
+            {
+                lblRomSet.Visible = cbxRomSet.Visible = true;
+                return;
+            }
             var bdd = (BusDeviceDescriptor)cbxType.SelectedItem;
 
             if (bdd==null || 
@@ -91,6 +109,7 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
                 cbxRomSet.Visible = false;
                 return;
             }
+            lblRomSet.Visible = cbxRomSet.Visible = true;
             MemoryBase memory = null;
             if (bdd.Type == m_device.GetType())
             {

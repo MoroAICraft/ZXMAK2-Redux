@@ -17,6 +17,12 @@ namespace ZXMAK2.Engine
         private readonly IMouseDevice[] m_mouses;
         private readonly IJoystickDevice[] m_joysticks;
 
+        public static bool IsMouseEnabled(IMouseDevice mouse)
+        {
+            var optional = mouse as IOptionalMouseDevice;
+            return optional == null || optional.Enabled;
+        }
+
 
         public InputAggregator(
             IHostService host,
@@ -29,7 +35,8 @@ namespace ZXMAK2.Engine
             m_hostJoystick = host.Joystick;
             
             m_keyboards = keyboards;
-            m_mouses = mouses;
+            // The input loop is recreated when Machine Settings is applied.
+            m_mouses = Array.FindAll(mouses, IsMouseEnabled);
             m_joysticks = joysticks;
             Capture();
         }

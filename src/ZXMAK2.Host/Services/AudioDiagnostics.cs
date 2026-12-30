@@ -33,6 +33,11 @@ namespace ZXMAK2.Host.Services
         SoundRecoveries,
         FrameRefreshes,
         GuestOver20Ms,
+        VideoPresents,
+        VideoNewImages,
+        VideoQueueDrops,
+        VideoSyncTimeouts,
+        VideoFallbackFrames,
     }
 
     /// <summary>Capture-wide minimum, maximum and latest observed values.</summary>
@@ -47,6 +52,8 @@ namespace ZXMAK2.Host.Services
         GuestClockMultiplier,
         GuestWorkMicroseconds,
         PcmPublishGapMicroseconds,
+        VideoRefreshHz,
+        VideoPresentGapMicroseconds,
     }
 
     /// <summary>
@@ -55,8 +62,8 @@ namespace ZXMAK2.Host.Services
     /// </summary>
     public static class AudioDiagnostics
     {
-        public const int MetricCount = (int)DiagnosticMetric.GuestOver20Ms + 1;
-        public const int GaugeCount = (int)DiagnosticGauge.PcmPublishGapMicroseconds + 1;
+        public const int MetricCount = (int)DiagnosticMetric.VideoFallbackFrames + 1;
+        public const int GaugeCount = (int)DiagnosticGauge.VideoPresentGapMicroseconds + 1;
 
         // Object permits Thread.VolatileRead on .NET 4.0 without a locked
         // CompareExchange on every off-state read or a volatile/ref warning.
@@ -109,6 +116,7 @@ namespace ZXMAK2.Host.Services
         private readonly DurationCounter _publishDuration = new DurationCounter();
         // Only the VM/PCM producer accesses this field, never the sampler.
         private long _lastPublish;
+        private long _lastVideoPresent;
 
         private sealed class DurationCounter
         {
@@ -232,6 +240,20 @@ namespace ZXMAK2.Host.Services
             _lastPublish = now;
             if (previous != 0)
                 Duration(_publishDuration, now - previous);
+        }
+
+        // Each capture owns its first timestamp. Time before the recording
+        // or in a previous session is not a gap between two presentations.
+        public void RecordPresentation(long timestamp, int refreshHz, bool newImage)
+        {
+            if (Thread.VolatileRead(ref _closed) != 0) return;
+            Add(DiagnosticMetric.VideoPresents);
+            if (newImage) Add(DiagnosticMetric.VideoNewImages);
+            Observe(DiagnosticGauge.VideoRefreshHz, refreshHz);
+            long previous = Interlocked.Exchange(ref _lastVideoPresent, timestamp);
+            if (previous != 0 && timestamp >= previous)
+                Observe(DiagnosticGauge.VideoPresentGapMicroseconds,
+                    (long)((timestamp - previous) * (1000000.0 / Stopwatch.Frequency)));
         }
 
         internal void Close()

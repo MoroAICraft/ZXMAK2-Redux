@@ -15,13 +15,34 @@ namespace ZXMAK2.Host.Entities
         { _masterVolume = Math.Max(0, Math.Min(200, value)); }
         private readonly int[] _sourceGains;
         private readonly bool _hasSourceGain;
+        private readonly double[] _scales;
         private readonly bool _useModernMix;
         private readonly double _dcPole;
         private double _wideInputLeft, _wideInputRight;
         private double _wideOutputLeft, _wideOutputRight;
         private bool _widePrimed;
         private uint[] _buffer;
-        private uint[][] _sources;
+        private readonly uint[][] _sources;
+        private uint[][] _withAux;
+        public delegate uint[] AuxiliaryReader(out int gainPercent);
+        private AuxiliaryReader _auxiliary;
+
+        // A removable PCM stream is absent on silent frames. It must not
+        // change the legacy averaging divisor or add a silent mixer lane.
+        public void BindAuxiliary(Func<uint[]> source)
+        {
+            BindAuxiliaryWithGain(delegate(out int gain) {
+                gain = 100;
+                return source == null ? null : source();
+            });
+        }
+
+        public void BindAuxiliaryWithGain(AuxiliaryReader source)
+        {
+            _auxiliary = source;
+            _withAux = new uint[_sources.Length + 1][];
+            Array.Copy(_sources, _withAux, _sources.Length);
+        }
         private short _dcPreviousInputLeft;
         private short _dcPreviousInputRight;
         private float _dcPreviousOutputLeft;
@@ -79,6 +100,8 @@ namespace ZXMAK2.Host.Entities
             if (_sourceGains.Length != _sources.Length)
                 throw new ArgumentException("One gain is required for each source", "sourceGains");
             _hasSourceGain = _sourceGains.Any(gain => gain != 100);
+            _sourceGains = _sourceGains.Concat(new[] { 100 }).ToArray();
+            _scales = _sourceGains.Select(g => g / 100.0).ToArray();
             _useModernMix = useModernMix;
             _dcPole = Math.Exp(-2.0 * Math.PI * 5.0 / sampleRate);
         }
@@ -110,12 +133,30 @@ namespace ZXMAK2.Host.Entities
                 return _buffer;
             }
             _buffer = _mixBuffer;
+            int auxGain = 100;
+            var extra = _auxiliary == null ? null : _auxiliary(out auxGain);
+            if (extra != null) auxGain = Math.Max(0, Math.Min(200, auxGain));
             if (_useModernMix)
             {
-                MixModern(_buffer);
+                if (extra != null)
+                {
+                    _withAux[_sources.Length] = extra;
+                    _scales[_sources.Length] = auxGain / 100.0;
+                }
+                MixModern(_buffer, extra == null ? _sources : _withAux,
+                    !_hasSourceGain && (extra == null || auxGain == 100));
                 return _buffer;
             }
             Mix(_buffer, _sources);
+            if (extra != null)
+            {
+                for (int i = 0; i < _buffer.Length; i++)
+                {
+                    int l = (short)_buffer[i] + (short)extra[i] * auxGain / 100;
+                    int r = (short)(_buffer[i] >> 16) + (short)(extra[i] >> 16) * auxGain / 100;
+                    _buffer[i] = (uint)(ushort)SoftLimit(l) | ((uint)(ushort)SoftLimit(r) << 16);
+                }
+            }
             if (_rejectDc)
             {
                 RejectDc(_buffer);
@@ -132,7 +173,7 @@ namespace ZXMAK2.Host.Entities
 
         #region Private
 
-        private void MixModern(uint[] dst)
+        private void MixModern(uint[] dst, uint[][] sources, bool unity)
         {
             // Fixed -6 dB headroom, not a divisor dependent on installed chips.
             // Sum and reject DC before narrowing: an idle PSG can emit -32768.
@@ -140,15 +181,35 @@ namespace ZXMAK2.Host.Entities
             // state spans frames; the first input primes the DC offset quietly.
             var dcFeed = (1.0 + _dcPole) / 2.0;
             var outputGain = 0.5 * _masterVolume / 100.0;
+            // A signed 32-bit sum holds 65536 signed 16-bit samples exactly.
+            // Non-unit gains (including a live auxiliary lane) keep the original
+            // floating-point order and precision. DC state advances in both paths.
+            unity = unity && sources.Length <= 65536;
             for (var i = 0; i < dst.Length; i++)
             {
-                double left = 0, right = 0;
-                for (var j = 0; j < _sources.Length; j++)
+                double left, right;
+                if (unity)
                 {
-                    var packed = _sources[j][i];
-                    var gain = _sourceGains[j] / 100.0;
-                    left += unchecked((short)packed) * gain;
-                    right += unchecked((short)(packed >> 16)) * gain;
+                    int lsum = 0, rsum = 0;
+                    for (int j = 0; j < sources.Length; j++)
+                    {
+                        var packed = sources[j][i];
+                        lsum += unchecked((short)packed);
+                        rsum += unchecked((short)(packed >> 16));
+                    }
+                    left = lsum;
+                    right = rsum;
+                }
+                else
+                {
+                    left = right = 0;
+                    for (var j = 0; j < sources.Length; j++)
+                    {
+                        var packed = sources[j][i];
+                        var gain = _scales[j];
+                        left += unchecked((short)packed) * gain;
+                        right += unchecked((short)(packed >> 16)) * gain;
+                    }
                 }
                 if (!_widePrimed)
                 {

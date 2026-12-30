@@ -30,6 +30,9 @@ namespace ZXMAK2.Host.Entities
         {
         }
         
+        // Optional host publication rate (zero keeps the ordinary FIFO).
+        // Independent of the pixel clock or internal VDAC scan rate.
+        public int CadenceHz { get; set; }
         public int[] Buffer { get; private set; }
         public Size Size { get; private set; }
         public float Ratio { get; private set; }

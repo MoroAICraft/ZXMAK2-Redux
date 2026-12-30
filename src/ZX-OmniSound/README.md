@@ -8,7 +8,7 @@ MIDI sent by ZX software over YM/AY port A is decoded by a bundled virtual
 General MIDI synthesizer. This is not a bit-identical SAM2695 emulation and
 does not make an OPL4 register interface into a MIDI input.
 
-This snapshot is distributed with ZXMAK2-Redux 0.98. Original commit:
+Upstream source revision
 `08ce287380b29acf8abc1eebeeff6ffdc924e876`.
 
 The integration source is compiled into ZXMAK2.Hardware by the ZXMAK2-Redux

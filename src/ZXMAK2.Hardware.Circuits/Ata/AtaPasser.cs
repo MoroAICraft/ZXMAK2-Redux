@@ -130,7 +130,8 @@ namespace ZXMAK2.Hardware.Circuits.Ata
             {
                 if (_isReadOnly)
                 {
-                    return true;
+                    // Report failure to the ATA controller. A discarded sector must not be acknowledged.
+                    return false;
                 }
                 if (_hDevice != null)
                 {

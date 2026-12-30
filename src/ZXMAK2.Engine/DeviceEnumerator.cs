@@ -54,7 +54,8 @@ namespace ZXMAK2.Engine
                         {
                             if (type.IsClass &&
                                 !type.IsAbstract &&
-                                typeof(BusDeviceBase).IsAssignableFrom(type))
+                                typeof(BusDeviceBase).IsAssignableFrom(type) &&
+                                !type.ContainsGenericParameters && type.GetConstructor(Type.EmptyTypes) != null)
                             {
                                 try
                                 {

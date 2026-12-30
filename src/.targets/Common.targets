@@ -13,4 +13,13 @@
         <CodeAnalysisRuleSet>$(SolutionDir).targets\ZXMAK2.ruleset</CodeAnalysisRuleSet>
     </PropertyGroup>
     -->
+    <!-- Standalone Build Tools can lack the optional Visual Studio FxCop sets.
+         Prefer installed sets and explicit search paths whenever available. -->
+    <PropertyGroup Condition="'$(CodeAnalysisRuleSetDirectories)' == '' And
+                              ('$(CodeAnalysisRuleSet)' == 'AllRules.ruleset' Or '$(CodeAnalysisRuleSet)' == 'MinimumRecommendedRules.ruleset') And
+                              !Exists('$(CodeAnalysisRuleSet)') And
+                              !Exists('$(VSInstallRoot)\Team Tools\Static Analysis Tools\Rule Sets\$(CodeAnalysisRuleSet)') And
+                              Exists('$(MSBuildThisFileDirectory)ZXMAK2.ruleset')">
+        <CodeAnalysisRuleSet>$(MSBuildThisFileDirectory)ZXMAK2.ruleset</CodeAnalysisRuleSet>
+    </PropertyGroup>
 </Project>

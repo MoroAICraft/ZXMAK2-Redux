@@ -60,6 +60,24 @@ namespace ZXMAK2.Host.WinForms.Tools
             return new RectangleF(dstPos, dstSize);
         }
 
+        // Integer modes cannot represent a reduction. In small windows
+        // prefer fitting the active frame over silently clipping it at 1:1.
+        // Leave the original geometry untouched when the new filter is off.
+        internal static RectangleF GetVideoRect(ScaleMode mode, Size window, SizeF source, bool pixelScaling)
+        {
+            if (!pixelScaling) return GetDestinationRect(mode, window, source);
+            if (source.Width <= 0 || source.Height <= 0 || window.Width <= 0 || window.Height <= 0)
+                return RectangleF.Empty;
+            if (mode != ScaleMode.Stretch && (source.Width > window.Width || source.Height > window.Height))
+                mode = ScaleMode.KeepProportion;
+            var size = GetDestinationRect(mode, window, source);
+            // Align both edges. A rounding error like 800.00006 must not
+            // shift the picture one pixel left or blend into the border.
+            int width = Math.Max(1, Math.Min(window.Width, (int)Math.Round(size.Width)));
+            int height = Math.Max(1, Math.Min(window.Height, (int)Math.Round(size.Height)));
+            return new RectangleF((window.Width - width) / 2, (window.Height - height) / 2, width, height);
+        }
+
         public static int GetPotSize(int size)
         {
             // Create POT texture (e.g. 512x512) to render NPOT image (e.g. 320x240),

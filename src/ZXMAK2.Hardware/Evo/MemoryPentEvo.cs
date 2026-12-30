@@ -537,6 +537,17 @@ namespace ZXMAK2.Hardware.Evo
                     blockRemaining--;
                 }
             }
+            // Video fetch parameters are sampled only at an eight-cycle
+            // block boundary. Inside the block the counters are sufficient,
+            // even when a raster or mode switch happened since its start.
+            public int RemainingInBlock { get { return blockRemaining; } }
+
+            public void AdvanceWithinBlock(int cycles)
+            {
+                videoRemaining = videoRemaining > cycles ? videoRemaining - cycles : 0;
+                blockRemaining -= cycles;
+            }
+
             // Exact composition of consecutive cpuRequest=false transitions.
             // Inside an existing eight-cycle block StepIdle ignores go and
             // bandwidth: only its two counters decrease. Consume that prefix
@@ -550,8 +561,7 @@ namespace ZXMAK2.Hardware.Evo
                     if (blockRemaining != 0)
                     {
                         int used = cycles < blockRemaining ? cycles : blockRemaining;
-                        videoRemaining = videoRemaining > used ? videoRemaining - used : 0;
-                        blockRemaining -= used;
+                        AdvanceWithinBlock(used);
                         position += used;
                         cycles -= used;
                         if (cycles == 0) return;
@@ -702,6 +712,13 @@ namespace ZXMAK2.Hardware.Evo
         {
             if (m_dramNextCycle * 4 + 3 >= masterTact) return;
             if (m_dramNextCycle < 0) throw new ArgumentOutOfRangeException("cycle");
+            long cycles = (masterTact >> 2) - m_dramNextCycle;
+            if (cycles > 0 && cycles <= m_dramArbiter.RemainingInBlock)
+            {
+                m_dramArbiter.AdvanceWithinBlock((int)cycles);
+                m_dramNextCycle += cycles;
+                return;
+            }
             // Raster/profile cannot change inside this callback-free loop.
             // Reuse geometry, but retain every emulated arbiter transition.
             var raster = m_dramRaster ?? EvoRasterTiming.Normal;
@@ -717,7 +734,6 @@ namespace ZXMAK2.Hardware.Evo
             int mode = m_dramProfileMode;
             int mask = mode == 6 || mode == 7 ? 4 : mode == 0 || mode == 2 ? 2 : 1;
             int bandwidth = mode == 3 && m_dramProfilePent != 2 ? 0 : 1;
-            long cycles = (masterTact >> 2) - m_dramNextCycle;
             if (cycles > 0 && masterTact >= 0 &&
                 m_dramNextCycle <= (long.MaxValue - 3) / 4)
             {
@@ -761,12 +777,17 @@ namespace ZXMAK2.Hardware.Evo
         {
             bool fast = CpuClockMultiplier == 4;
             long begin = masterTact + (fast ? 1 : 0), resumed = begin;
-            AdvanceDramIdle(begin);
+            // PrepareDram already settled idle cycles through masterTact.
+            // Only a fast access on the last tick can cross another cend.
+            if (fast && (masterTact & 3) == 3)
+                AdvanceDramIdle(begin);
             bool denied = false;
             for (;;)
             {
-                bool go; int bandwidth;
-                GetVideoFetch(m_dramNextCycle, out go, out bandwidth);
+                bool go = false;
+                int bandwidth = 0;
+                if (m_dramArbiter.RemainingInBlock == 0)
+                    GetVideoFetch(m_dramNextCycle, out go, out bandwidth);
                 long cycleBegin = m_dramNextCycle * 4;
                 // With cpuRequest=true, Step selects CPU iff CanUseCpu did.
                 // Use that same decision instead of evaluating the arbiter twice.
@@ -1240,7 +1261,7 @@ namespace ZXMAK2.Hardware.Evo
             set { base.DOSEN = value | CPM; }
         }
 
-        internal bool GetZxBusDosN(ushort address)
+        internal override bool GetZxBusDosN(ushort address)
         {
             // BaseConf top.v: dos_n=rompg[1]; zmem selects the mapped page
             // using ZA[15:14], also on IO cycles. This is not zdos.dos.
@@ -1580,7 +1601,11 @@ namespace ZXMAK2.Hardware.Evo
             base.ResetState();
             BusReset();
 
-            // Init 128K
+            // InitStd128K restores a Spectrum snapshot. Bit 5 of #7FFD
+            // locks paging here. In the native mode it selects bank 8
+            // instead of the snapshot's bank 0 at #C000. Real resets
+            // still clear EFF7 in BusReset and return to native paging.
+            ZX128 = true;
             m_aFF77 = 0xFF77;
             m_pFF77 = 0x00AB;
             Array.Copy(

@@ -43,7 +43,8 @@ namespace ZXMAK2.Serializers.SnapshotSerializers
             var memory = _spec.BusManager.FindDevice<IMemoryDevice>();
             var ula = _spec.BusManager.FindDevice<IUlaDevice>();
 
-			if (stream.Length != 49179 && stream.Length != 131103)
+			if (stream.Length != 49179 && stream.Length != 131103 &&
+                !(stream.Length == 147487 && BaseConfMedia.IsTsConf(_spec)))
 			{
                 Locator.Resolve<IUserMessage>()
                     .Error("SNA loader\n\nInvalid SNA file size!");

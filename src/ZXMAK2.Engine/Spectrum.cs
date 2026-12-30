@@ -77,8 +77,13 @@ namespace ZXMAK2.Engine
 
         public void Init()
         {
+            Init(null);
+        }
+
+        public void Init(System.Xml.XmlNode initialConfig)
+        {
             _tactLimitStepOver = 71680 * 50 * 5;
-            _bus.Init(this, false);
+            _bus.Init(this, false, initialConfig);
             _bus.Cpu.RST = true;
             _bus.Cpu.ExecCycle();
             _bus.Cpu.RST = false;

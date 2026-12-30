@@ -52,10 +52,7 @@ namespace ZXMAK2.Hardware
             bmgr.Events.SubscribeRdMem(0xC000, 0x4000, ReadMem4000);
             bmgr.Events.SubscribeRdMem(0xC000, 0x8000, ReadMem8000);
             bmgr.Events.SubscribeRdMem(0xC000, 0xC000, ReadMemC000);
-            bmgr.Events.SubscribeRdMemM1(0xC000, 0x0000, ReadMem0000);
-            bmgr.Events.SubscribeRdMemM1(0xC000, 0x4000, ReadMem4000);
-            bmgr.Events.SubscribeRdMemM1(0xC000, 0x8000, ReadMem8000);
-            bmgr.Events.SubscribeRdMemM1(0xC000, 0xC000, ReadMemC000);
+            SubscribeOpcodeReads(bmgr);
 
             bmgr.Events.SubscribeWrMem(0xC000, 0x0000, WriteMem0000);
             bmgr.Events.SubscribeWrMem(0xC000, 0x4000, WriteMem4000);
@@ -65,6 +62,14 @@ namespace ZXMAK2.Hardware
             {
                 bmgr.AddCommandUi(m_viewHolder.CommandOpen);
             }
+        }
+
+        protected virtual void SubscribeOpcodeReads(IBusManager bmgr)
+        {
+            bmgr.Events.SubscribeRdMemM1(0xC000, 0x0000, ReadMem0000);
+            bmgr.Events.SubscribeRdMemM1(0xC000, 0x4000, ReadMem4000);
+            bmgr.Events.SubscribeRdMemM1(0xC000, 0x8000, ReadMem8000);
+            bmgr.Events.SubscribeRdMemM1(0xC000, 0xC000, ReadMemC000);
         }
 
         public override void BusConnect()
@@ -222,6 +227,9 @@ namespace ZXMAK2.Hardware
                 LoadRomSet();
             }
         }
+
+        // Boards with a physical /DOS input see ROMPG1, not the software DOS state.
+        internal virtual bool GetZxBusDosN(ushort address) { return true; }
 
         public byte[] Window0000 { get { return MapRead0000; } }
         public byte[] Window4000 { get { return MapRead4000; } }

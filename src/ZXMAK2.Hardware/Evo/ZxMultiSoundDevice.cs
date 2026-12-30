@@ -25,6 +25,11 @@ namespace ZXMAK2.Hardware.Evo
             "ZXMAK2.Hardware.Resources.ZX-MultiSound-GS-1.05b.rom";
         private const int GsRomSize = 32 * 1024;
         private const int GsRomSizeMax = 512 * 1024;
+        private const string MaxGsRomName = "ZX-MultiSound-Max-GS.bin";
+        private const string MaxDescription =
+            "ZX-MultiSound Max for ZXBUS: 2 x YM2203, SAA1099, " +
+            "General Sound 16 MHz/2 MB, SoundDrive and YMF262 OPL3. " +
+            "MIDI via YM port A2 with a virtual GM synthesizer.";
         private const long GsMasterClock = 48000000L;
         private const long GsMasterTicksPerFrame = GsMasterClock / 50;
         private const long GsMasterTicksPerCpuTact = GsMasterClock / 16000000L;
@@ -67,6 +72,7 @@ namespace ZXMAK2.Hardware.Evo
         private CpuUnit m_gsCpu;
         private bool m_gsRomLoaded;
         private bool m_hostRomM1Access;
+        private TsConf.MemoryTsConf m_ts;
         private bool m_frameStarted;
         private long m_gsMaster;
         private long m_frameMasterStart;
@@ -104,9 +110,7 @@ namespace ZXMAK2.Hardware.Evo
                 (isMax ? 2 * 1024 * 1024 : 1024 * 1024)];
             Name = isMax ? "ZX-MultiSound Max" : "ZX-MultiSound Rev.A2";
             Description = isMax
-                ? "ZX-MultiSound Max for ZXBUS: 2 x YM2203, SAA1099, " +
-                  "General Sound 16 MHz/2 MB, SoundDrive and YMF262 OPL3. " +
-                  "MIDI via YM port A2 with a virtual GM synthesizer."
+                ? MaxDescription
                 : "ZX-MultiSound Rev.A2 for ZXBUS: 2 x YM2203, SAA1099, " +
                   "General Sound 16 MHz/1 MB with ROM 1.05b and SounDrive. " +
                   "MIDI via YM port A2 with a virtual GM synthesizer.";
@@ -249,7 +253,8 @@ namespace ZXMAK2.Hardware.Evo
         public override void BusInit(IBusManager bmgr)
         {
             base.BusInit(bmgr);
-            var ula = bmgr.FindDevice<UlaPentEvo>();
+            m_ts = bmgr.FindDevice<TsConf.MemoryTsConf>();
+            var ula = bmgr.FindDevice<IEvoAudioSlots>();
             var otherHasPriority = ula != null &&
                 (m_isMax
                     ? bmgr.FindDevice<ZxMultiSoundDevice>() != null
@@ -263,6 +268,20 @@ namespace ZXMAK2.Hardware.Evo
                 bmgr.FindDevice<AYCHRV>() != null ||
                     bmgr.FindDevice<TurboSoundFmPro>() != null,
                 otherHasPriority);
+
+            // Validate before claiming #B3/#BB. Keep the requested switch
+            // intact so reconnecting after installing the ROM restores GS.
+            if (m_isMax && !m_isOmni)
+            {
+                Description = MaxDescription;
+                var warning = m_effectiveGs ? ReadMaxGsRom(m_gsRom) : null;
+                if (warning != null)
+                {
+                    m_effectiveGs = false;
+                    Description += " " + warning;
+                    Logger.Warn("ZX-MultiSound Max: {0}", warning);
+                }
+            }
 
             foreach (var renderer in m_renderers)
             {
@@ -301,7 +320,8 @@ namespace ZXMAK2.Hardware.Evo
             base.BusConnect();
             if (m_effectiveGs)
             {
-                LoadGsRom();
+                if (!m_isMax)
+                    LoadRevA2GsRom();
                 for (var i = 0; i < m_gsRam.Length; i++)
                     m_gsRam[i] = 0xFF;
             }
@@ -494,7 +514,7 @@ namespace ZXMAK2.Hardware.Evo
             // The CPLD's SAA chip select does not depend on saa_clk_en.
             // Software may therefore preload registers while the 8 MHz clock
             // is stopped and start the generators afterwards with #F7.
-            if (m_hostRomM1Access)
+            if (m_hostRomM1Access || (m_ts != null && m_ts.ReservedAudioPort(address)))
                 return;
             if ((address & 0x0100) != 0)
                 m_saa.RegAddr = value;
@@ -509,7 +529,7 @@ namespace ZXMAK2.Hardware.Evo
             byte value,
             ref bool handled)
         {
-            if (m_hostRomM1Access)
+            if (m_hostRomM1Access || (m_ts != null && m_ts.ReservedAudioPort(address)))
                 return;
             // GS and SounDrive feed the same four physical DAC registers.
             // Bring the independent GS Z80 up to the host write first so the
@@ -797,23 +817,67 @@ namespace ZXMAK2.Hardware.Evo
                 handler(this, state);
         }
 
-        private void LoadGsRom()
+        public static string GetMaxGsRomWarning()
+        {
+            return ReadMaxGsRom(null);
+        }
+
+        private static string ReadMaxGsRom(byte[] destination)
+        {
+            const string install = " Install a 512 KiB ROM in Resources/ROMs/" + MaxGsRomName + ".";
+            try
+            {
+                var path = PortablePaths.FindRom(MaxGsRomName);
+                byte[] firmware;
+                if (string.IsNullOrEmpty(path))
+                {
+                    // Legacy packs can still supply this board's own ROM.
+                    firmware = RomPack.GetRomData(MaxGsRomName);
+                    if (firmware.Length != GsRomSizeMax)
+                        return "GS off (wrong ROM size)." + install;
+                }
+                else
+                {
+                    using (var reader = new BinaryReader(File.OpenRead(path)))
+                    {
+                        if (reader.BaseStream.Length != GsRomSizeMax)
+                            return "GS off (wrong ROM size)." + install;
+                        firmware = reader.ReadBytes(GsRomSize);
+                        if (firmware.Length != GsRomSize)
+                            throw new EndOfStreamException();
+                    }
+                }
+                // Only the first 32 KiB are mapped. Allow custom firmware.
+                if (firmware[0] == 0 || firmware[0] == 0xFF)
+                {
+                    int i = 1;
+                    while (i < GsRomSize && firmware[i] == firmware[0])
+                        ++i;
+                    if (i == GsRomSize)
+                        return "GS off (blank ROM page)." + install;
+                }
+                if (destination != null)
+                    Array.Copy(firmware, destination, GsRomSize);
+                return null;
+            }
+            catch (FileNotFoundException)
+            {
+                return "GS off (ROM missing)." + install;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return "GS off (ROM access denied)." + install;
+            }
+            catch (IOException)
+            {
+                return "GS off (ROM read error)." + install;
+            }
+        }
+
+        private void LoadRevA2GsRom()
         {
             if (m_gsRomLoaded)
                 return;
-            if (m_isMax)
-            {
-                var path = PortablePaths.FindRom("ZX-MultiSound-Max-GS.bin");
-                var firmware = File.Exists(path)
-                    ? File.ReadAllBytes(path)
-                    : RomPack.GetRomData("ZX-MultiSound-Max-GS.bin");
-                if (firmware.Length != GsRomSizeMax)
-                    throw new InvalidDataException(
-                        "ZX-MultiSound Max GS firmware must be 512 KiB");
-                Array.Copy(firmware, m_gsRom, GsRomSize);
-                m_gsRomLoaded = true;
-                return;
-            }
             using (var stream = Assembly.GetExecutingAssembly()
                 .GetManifestResourceStream(GsRomResourceName))
             {

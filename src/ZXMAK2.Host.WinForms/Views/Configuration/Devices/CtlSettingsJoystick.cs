@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 using System.IO;
 using System.Xml;
@@ -119,6 +120,8 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
         }
         private static Label AddRow(TableLayoutPanel table,string text,Control control)
         {
+            // Let the table measure native drop-downs at the current font height.
+            if(control is ComboBox) control.AutoSize=true;
             int row=table.RowCount++; table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             var label=new Label { Text=text,Dock=DockStyle.Fill,AutoSize=true,TextAlign=ContentAlignment.MiddleLeft };
             table.Controls.Add(label,0,row);
@@ -314,8 +317,24 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
         {
             mapping.KeyActions=actions;
             mapping.Interface=Math.Max(0,emulates.SelectedIndex);
-            if(selectedGame.Length==0) profiles[selectedId]=mapping.Copy();
+            if(selectedGame.Length==0)
+            {
+                // Opening settings with no assigned controller must not manufacture
+                // a new joystick profile. That would turn a volume-only Apply into
+                // a full bus reconnect on first use and stop the playing movie.
+                if(selectedId=="" && !profiles.ContainsKey("") && kempston!=null &&
+                    mapping.Interface==(int)kempston.InterfaceType && IsImplicitMapping(mapping)) return;
+                profiles[selectedId]=mapping.Copy();
+            }
             else {games[selectedGame]=Snapshot(selectedGame); libraryDirty=true;}
+        }
+        private static bool IsImplicitMapping(JoystickMapping value)
+        {
+            var defaults=new JoystickMapping();
+            return value.DeviceName==defaults.DeviceName && value.Directions==defaults.Directions &&
+                value.AutoFire==defaults.AutoFire && value.DeadZone==defaults.DeadZone &&
+                value.FireRate==defaults.FireRate && value.KeyActions.Count==0 && value.Reserved.Count==0 &&
+                value.Bindings.SequenceEqual(defaults.Bindings) && value.ExtraFire.SequenceEqual(defaults.ExtraFire);
         }
         private void FillGames()
         {

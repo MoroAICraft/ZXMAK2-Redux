@@ -10,4 +10,9 @@ namespace ZXMAK2.Engine.Interfaces
         string PersistentStateFileName { get; }
         void ResetPersistentState();
     }
+
+    public interface IBiosSetupButton
+    {
+        void HoldForNextReset();
+    }
 }

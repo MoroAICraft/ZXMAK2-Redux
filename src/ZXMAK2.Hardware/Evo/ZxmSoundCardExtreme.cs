@@ -29,7 +29,7 @@ namespace ZXMAK2.Hardware.Evo
         private readonly byte[] m_prescale = { 6, 6 };
         private readonly byte[] m_dac = { 128, 128, 128, 128 };
         private readonly ISoundRenderer[] m_renderers;
-        private MemoryPentEvo m_memory;
+        private MemoryBase m_memory;
         private byte m_configuration;
         private byte m_clockControl;
         private bool m_ramRead;
@@ -75,7 +75,7 @@ namespace ZXMAK2.Hardware.Evo
                 throw new InvalidOperationException("Disable TSFM's MultiSound SAA port compatibility " +
                     "when using Extreme: both would respond to #xxFF.");
             base.BusInit(bmgr);
-            m_memory = bmgr.FindDevice<MemoryPentEvo>();
+            m_memory = bmgr.FindDevice<MemoryBase>();
             foreach (BusDeviceBase renderer in m_renderers) renderer.BusInit(bmgr);
             bmgr.Events.SubscribeWrIo(0xC0FF, 0xC0FD, WriteAddress);
             bmgr.Events.SubscribeWrIo(0xC0FF, 0x80FD, WriteData);
@@ -125,6 +125,8 @@ namespace ZXMAK2.Hardware.Evo
 
         private bool PeripheralPortsAvailable(ushort address)
         {
+            var ts = m_memory as TsConf.MemoryTsConf;
+            if (ts != null && ts.ReservedAudioPort(address)) return false;
             return PentEvoJumperClosed ? m_ramRead : IoDosInputHigh &&
                 (m_memory == null || m_memory.GetZxBusDosN(address));
         }

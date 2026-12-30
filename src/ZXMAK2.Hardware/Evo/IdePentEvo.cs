@@ -17,7 +17,7 @@ using ZXMAK2.Resources;
 namespace ZXMAK2.Hardware.Evo
 {
     public class IdePentEvo : BusDeviceBase, IMediaStatusDevice,
-        IOpticalMediaStatus
+        IOpticalMediaStatus, IAuxiliaryPcm
     {
         #region Fields
 
@@ -53,6 +53,15 @@ namespace ZXMAK2.Hardware.Evo
         public override void BusInit(IBusManager bmgr)
         {
             m_sandbox = bmgr.IsSandbox;
+            tsMemory = bmgr.FindDevice<TsConf.MemoryTsConf>();
+            suspended = tsMemory != null && !tsMemory.UsesStandardIde;
+            if (suspended) return;
+            var bus = bmgr as BusManager;
+            int rate = bus == null ? 44100 : bus.SampleRate;
+            int count = (int)(rate / 50.0 + 0.5);
+            m_ata.Devices[1].Audio.Configure(rate, () =>
+                bus == null || bus.FrameTactCount <= 0 ? 0 :
+                (int)((long)bus.GetFrameTact() * count / bus.FrameTactCount));
             m_cpu = bmgr.CPU;
 
             m_ideFileName = bmgr.GetSatelliteFileName("vmide");
@@ -92,6 +101,18 @@ namespace ZXMAK2.Hardware.Evo
 
             bmgr.Events.SubscribeReset(BusReset);
 
+            if (tsMemory != null)
+            {
+                // Standard TS-Labs IDE_HDD (zports.v). C8 is in the x08 group.
+                foreach (var port in new[] { 0x10, 0x08, 0x11 })
+                {
+                    int mask = port == 0x11 ? 255 : 31;
+                    bmgr.Events.SubscribeRdIo(mask, port, ReadTsIde);
+                    bmgr.Events.SubscribeWrIo(mask, port, WriteTsIde);
+                }
+                return;
+            }
+
             // BaseConf r1364: IS_NIDE_REGS = low[2:0]==0 and low[3]!=low[4].
             // C8 is part of that set, but selects the ATA alternate-status block.
             // Register it first so the generic x08 family leaves it handled.
@@ -108,7 +129,7 @@ namespace ZXMAK2.Hardware.Evo
 
         public override void BusConnect()
         {
-            if (!m_sandbox)
+            if (!m_sandbox && !suspended)
             {
                 Load();
                 m_ata.Open();
@@ -134,13 +155,36 @@ namespace ZXMAK2.Hardware.Evo
         {
             if (!m_sandbox)
                 m_ata.Close();
+            else if (IsOpticalDeviceConnected)
+                m_ata.Devices[1].Dispose();
         }
+
+        private bool suspended;
+        private XmlNode parked;
+        public bool HasParkedSettings { get { return parked != null; } }
 
         protected override void OnConfigLoad(XmlNode itemNode)
         {
             base.OnConfigLoad(itemNode);
+            Volume = Utils.GetXmlAttributeAsInt32(itemNode, "volume", 100);
             LogIo = Utils.GetXmlAttributeAsBool(itemNode, "logIo", false);
+            // Keep the original portable descriptors opaque while a video board owns
+            // the connector, even if an external drive is temporarily absent.
+            var ts = itemNode.ParentNode == null ? null : itemNode.ParentNode.SelectSingleNode(
+                "Device[normalize-space(substring-before(concat(@type, ','), ','))='ZXMAK2.Hardware.TsConf.MemoryTsConf']/@hardware");
+            parked = TsConf.MemoryTsConf.ParseHardware(ts) != TsConf.TsHardware.StandardIde
+                ? itemNode.CloneNode(false) : null;
+            if (parked != null)
+            {
+                HardDisk.Disconnect();
+                CdRom.Disconnect();
+                return;
+            }
             m_hasConfiguredImage = Utils.GetXmlAttributeAsBool(itemNode, "ideConfigured", false);
+            // The same adapter type can be reused between BSconf and TS-Conf.
+            // Never inherit a master from the other profile. Load() still
+            // restores a legacy .vmide from the new profile when present.
+            if (!m_hasConfiguredImage) HardDisk.Disconnect();
             if (m_hasConfiguredImage)
             {
                 var image = Utils.GetXmlAttributeAsString(itemNode, "ideImage", string.Empty);
@@ -187,6 +231,14 @@ namespace ZXMAK2.Hardware.Evo
         {
             base.OnConfigSave(itemNode);
             Utils.SetXmlAttribute(itemNode, "logIo", LogIo);
+            Utils.SetXmlAttribute(itemNode, "volume", Volume);
+            if (parked != null)
+            {
+                foreach (XmlAttribute a in parked.Attributes)
+                    if (a.Name.StartsWith("ide", StringComparison.Ordinal))
+                        ((XmlElement)itemNode).SetAttribute(a.Name, a.Value);
+                return;
+            }
             var info = HardDisk;
             Utils.SetXmlAttribute(itemNode, "ideConfigured", true);
             Utils.SetXmlAttribute(itemNode, "ideImage", PortablePaths.Store(info.FileName));
@@ -248,11 +300,21 @@ namespace ZXMAK2.Hardware.Evo
             CdRom.Disconnect();
         }
 
+        // The standard Volume property allows the settings dialog to update
+        // CD gain without reconnecting the IDE master, SD or the sound cards.
+        public int Volume
+        {
+            get { return m_ata.Devices[1].Audio.Volume; }
+            set { m_ata.Devices[1].Audio.Volume = value; }
+        }
+
+        public uint[] CompletedPcm { get { return suspended ? null : m_ata.Devices[1].Audio.CompletedFrame; } }
+
         public bool IsOpticalDeviceConnected
         {
             get
             {
-                return CdRom.IsCdrom &&
+                return !suspended && CdRom.IsCdrom &&
                     !string.IsNullOrEmpty(CdRom.FileName);
             }
         }
@@ -261,17 +323,7 @@ namespace ZXMAK2.Hardware.Evo
         {
             get
             {
-                if (!IsOpticalDeviceConnected)
-                    return false;
-                try
-                {
-                    var drive = new DriveInfo(CdRom.FileName);
-                    return drive.DriveType == DriveType.CDRom && drive.IsReady;
-                }
-                catch
-                {
-                    return false;
-                }
+                return IsOpticalDeviceConnected && m_ata.Devices[1].OpticalMediaReady;
             }
         }
 
@@ -287,7 +339,7 @@ namespace ZXMAK2.Hardware.Evo
 
         public bool IsMediaMounted
         {
-            get { return m_ata.Devices[0].loaded(); }
+            get { return !suspended && m_ata.Devices[0].loaded(); }
         }
 
         #endregion
@@ -468,6 +520,7 @@ namespace ZXMAK2.Hardware.Evo
         protected virtual void BusEndFrame()
         {
             m_iconHdd.Visible = m_ata.LedIo;
+            m_ata.Devices[1].Audio.EndFrame();
         }
 
         protected virtual void BusReset()
@@ -475,12 +528,80 @@ namespace ZXMAK2.Hardware.Evo
             // A hardware reset also resets the 8/16-bit Nemo IDE adapter
             // latches. Keeping a half-word phase across an image replacement
             // corrupts the first ATA command issued to the new disk.
+            tsPhase = BytePhase.None;
             m_ide_write = 0;
             m_ide_hi_byte_w = 0;
             m_ide_hi_byte_w1 = 0;
             m_ide_hi_byte_r = 0;
             m_ide_read = 0;
             m_ata.Reset();
+        }
+
+        private TsConf.MemoryTsConf tsMemory;
+
+        // DMA accesses the word-wide ATA bus directly, bypassing the CPU byte adapter.
+        internal ushort TsReadWord() { return m_ata.ReadData(); }
+        internal void TsWriteWord(ushort word) { m_ata.WriteData(word); }
+
+        private enum BytePhase { None, ReadHigh, WroteLow, WroteHigh }
+        private BytePhase tsPhase;
+        // zports.v ide_req is asserted only on a real ATA cycle. Examine
+        // the phase before the port handler consumes it. No DMA side effects.
+        internal bool TsRequestsWord(int port, bool write)
+        {
+            if (port != 0x10) return (port & 31) == 8 || (port & 31) == 16;
+            return write ? tsPhase == BytePhase.WroteLow || tsPhase == BytePhase.WroteHigh
+                         : tsPhase != BytePhase.ReadHigh;
+        }
+        private BytePhase BeginTsAccess()
+        {
+            tsMemory.AdvanceDma();
+            var previous = tsPhase;
+            tsPhase = BytePhase.None;
+            return previous;
+        }
+
+        private void ReadTsIde(ushort address, ref byte value, ref bool handled)
+        {
+            if (handled) return;
+            handled = true;
+            var phase = BeginTsAccess();
+            byte port = (byte)address;
+            if (port == 0x11 || (port == 0x10 && phase == BytePhase.ReadHigh))
+                value = (byte)m_ide_read;
+            else if (port == 0x10 || port == 0x08)
+            {
+                ushort word = TsReadWord();
+                value = (byte)word;
+                m_ide_read = word >> 8;
+                if (port == 0x10) tsPhase = BytePhase.ReadHigh;
+            }
+            else value = AtaRead(port == 0xc8 ? AtaReg.ControlAltStatus : (AtaReg)(port >> 5));
+        }
+
+        private void WriteTsIde(ushort address, byte value, ref bool handled)
+        {
+            if (handled) return;
+            handled = true;
+            var phase = BeginTsAccess();
+            byte port = (byte)address;
+            if (port == 0x11)
+            {
+                tsPhase = BytePhase.WroteHigh;
+                m_ide_write = value;
+            }
+            else if (port == 0x10 && phase != BytePhase.WroteHigh && phase != BytePhase.WroteLow)
+            {
+                tsPhase = BytePhase.WroteLow;
+                m_ide_write = value;
+            }
+            else if (port == 0x10 || port == 0x08)
+            {
+                int lo = phase == BytePhase.WroteLow ? m_ide_write : value;
+                int hi = phase == BytePhase.WroteHigh ? m_ide_write : value;
+                TsWriteWord((ushort)(lo | hi << 8));
+            }
+            else AtaWrite(port == 0xc8 ? AtaReg.ControlAltStatus : (AtaReg)(port >> 5), value);
         }
 
         protected virtual void WriteIde(ushort addr, byte value, ref bool handled)

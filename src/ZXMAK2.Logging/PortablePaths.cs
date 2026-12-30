@@ -81,7 +81,8 @@ namespace ZXMAK2
         {
             var configured = Path.Combine(Root, "Config", name);
             // Flat developer/legacy runtime remains readable during migration.
-            var path = Directory.Exists(Path.Combine(Root, "Config")) ? configured : Path.Combine(Root, name);
+            var legacy = Path.Combine(Root, name);
+            var path = File.Exists(configured) || !File.Exists(legacy) ? configured : legacy;
             RequireInternal(path);
             return path;
         }

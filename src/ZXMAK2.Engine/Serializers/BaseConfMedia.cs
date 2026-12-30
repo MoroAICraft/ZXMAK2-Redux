@@ -13,6 +13,19 @@ namespace ZXMAK2.Serializers
     // Host opening policy, not an extension of the guest ROM file browser.
     public static class BaseConfMedia
     {
+        public const string TsFilter = "ZX Evolution TS-Conf (*.trd;*.scl;*.sna;*.z80)|*.trd;*.scl;*.sna;*.z80";
+        public static bool IsTsConf(Spectrum machine)
+        { return string.Equals(machine.BusManager.ProfileId, "TSConf", StringComparison.OrdinalIgnoreCase); }
+        public static bool IsManaged(Spectrum machine) { return IsActive(machine) || IsTsConf(machine); }
+        public static bool Supports(Spectrum machine, string path)
+        {
+            if (!IsTsConf(machine)) return Supports(path);
+            string extension = Path.GetExtension(path);
+            return string.Equals(extension, ".trd", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(extension, ".scl", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(extension, ".sna", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(extension, ".z80", StringComparison.OrdinalIgnoreCase);
+        }
         public const string Filter = "ZX Evolution BaseConf (*.trd;*.scl;*.tap;*.sna)|*.trd;*.scl;*.tap;*.sna";
         public static bool IsActive(Spectrum machine)
         { return string.Equals(machine.BusManager.Name, "ZX-Evo BSconf", StringComparison.OrdinalIgnoreCase); }
@@ -23,9 +36,18 @@ namespace ZXMAK2.Serializers
         // replaced while a drive/save dialog is open.
         public static byte[] ReadValidated(string path)
         {
+            return ReadValidated(null, path);
+        }
+
+        public static byte[] ReadValidated(Spectrum machine, string path)
+        {
+            bool ts = machine != null && IsTsConf(machine);
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            bool snapshot = ts && (ext == ".sna" || ext == ".z80");
             using (var input = new FileStream(PortablePaths.IoPath(path), FileMode.Open, FileAccess.Read, FileShare.Read))
             {
-                if (!Supports(path) || input.Length == 0 || input.Length > 32 * 1024 * 1024)
+                if (!(ts ? Supports(machine, path) : Supports(path)) || input.Length == 0 ||
+                    input.Length > (snapshot ? 1024 * 1024 : 32 * 1024 * 1024))
                     throw new InvalidDataException("Unsupported or empty BaseConf file.");
                 var bytes = new byte[(int)input.Length];
                 var offset = 0;
@@ -35,8 +57,97 @@ namespace ZXMAK2.Serializers
                     if (count == 0) throw new EndOfStreamException();
                     offset += count;
                 }
+                if (snapshot && ext == ".z80") return ClassicZ80(bytes);
+                if (snapshot && bytes.Length == 147487)
+                {
+                    int page = bytes[49181] & 7;
+                    if ((page != 2 && page != 5) || bytes[25] > 2)
+                        throw new InvalidDataException("Invalid extended SNA bank or interrupt mode.");
+                    int first = page == 5 ? 27 : 16411;
+                    for (int i = 0; i < 16384; ++i)
+                        if (bytes[first + i] != bytes[32795 + i])
+                            throw new InvalidDataException("Conflicting copies of the repeated SNA bank.");
+                    return bytes;
+                }
                 Validate(path, bytes);
                 return bytes;
+            }
+        }
+
+        // Validate the full stream before a serializer can reset the running VM.
+        // Emit literal pages, so the legacy reader never sees partial RLE data.
+        private static void Z80Page(byte[] data, int start, int end, int length, MemoryStream target)
+        {
+            int p = start;
+            while (p < end && length > 0)
+            {
+                byte value = data[p++];
+                int count = 1;
+                if (value == 0xed && p < end && data[p] == 0xed)
+                {
+                    if (end - p < 3) throw new InvalidDataException("Incomplete Z80 run.");
+                    count = data[p + 1];
+                    value = data[p + 2];
+                    p += 3;
+                    if (count == 0 || count > length) throw new InvalidDataException("Invalid Z80 run.");
+                }
+                length -= count;
+                while (count-- > 0) target.WriteByte(value);
+            }
+            if (p != end || length != 0) throw new InvalidDataException("Incorrect Z80 page length.");
+        }
+
+        private static byte[] ClassicZ80(byte[] data)
+        {
+            if (data.Length < 30 || (data[29] & 3) == 3) throw new InvalidDataException("Invalid Z80 header.");
+            if (data[12] == 255) data[12] = 1;
+            using (var output = new MemoryStream(132000))
+            {
+                int end = data.Length;
+                if ((data[6] | data[7]) != 0)
+                {
+                    if ((data[12] & 32) == 0)
+                    {
+                        if (end != 30 + 49152) throw new InvalidDataException("Invalid 48K Z80 size.");
+                        return data;
+                    }
+                    data[12] &= 0xdf;
+                    output.Write(data, 0, 30);
+                    if (end >= 34 && data[end-4] == 0 && data[end-3] == 237 && data[end-2] == 237 && data[end-1] == 0)
+                        end -= 4;
+                    Z80Page(data, 30, end, 49152, output);
+                    return output.ToArray();
+                }
+                if (end < 55) throw new InvalidDataException("Missing Z80 extended header.");
+                int extra = data[30] | data[31] << 8;
+                int p = 32 + extra;
+                bool wide = data[34] == (extra == 23 ? 3 : 4);
+                if ((extra != 23 && extra != 54 && extra != 55) || p > end ||
+                    (!wide && data[34] != 0) || data[36] == 255 || (data[37] & 128) != 0)
+                    throw new InvalidDataException("Only standard 48K and 128K Z80 snapshots are supported.");
+                output.Write(data, 0, p);
+                int remaining = wide ? 0x7f8 : (1 << 4) | (1 << 5) | (1 << 8);
+                while (p < end)
+                {
+                    if (end - p < 3) throw new InvalidDataException("Truncated Z80 block header.");
+                    int count = data[p] | data[p + 1] << 8;
+                    int page = data[p + 2];
+                    p += 3;
+                    if (page > 10 || (remaining & (1 << page)) == 0)
+                        throw new InvalidDataException("Duplicate or unexpected Z80 page.");
+                    remaining &= ~(1 << page);
+                    output.WriteByte(255);
+                    output.WriteByte(255);
+                    output.WriteByte((byte)page);
+                    bool literal = count == 65535;
+                    if (literal) count = 16384;
+                    if (count > end - p) throw new InvalidDataException("Truncated Z80 data.");
+                    if (literal) output.Write(data, p, count);
+                    else Z80Page(data, p, p + count, 16384, output);
+                    p += count;
+                }
+                if (remaining != 0) throw new InvalidDataException("Missing Z80 RAM pages.");
+                return output.ToArray();
             }
         }
 
@@ -117,11 +228,30 @@ namespace ZXMAK2.Serializers
                 .Where(i => visibility == null || visibility.IsHostDriveVisible(i))
                 .Select(i => new DriveChoice { Index = i, Label = ((char)('A' + i)) + ": " +
                     (controller.FDD[i].Present ? Path.GetFileName(controller.FDD[i].FileName) + " (replace)" : "Empty") }).ToArray();
-            if (choices.Length == 0) throw new InvalidOperationException("All physical drives are overridden by BaseConf virtual drives. Change Virtual Drive in EVO Service first.");
+            if (choices.Length == 0) throw new InvalidOperationException(IsTsConf(machine) ? "No physical TS-Conf drive is available." : "All physical drives are overridden by BaseConf virtual drives. Change Virtual Drive in EVO Service first.");
             var choice = choices.FirstOrDefault(c => c.Index == 0 && !controller.FDD[0].Present);
             if (choice == null) choice = query.ObjectSelector(choices.Cast<object>().ToArray(), "Insert disk — select drive") as DriveChoice;
             if (choice == null) return false;
 
+            return InsertDisk(controller, choice.Index, path, data, readOnly, query, message);
+        }
+
+        // The FDD toolbar already has a drive letter. Use the same preflight,
+        // staged image and save/cancel handling as File/Open without a second picker.
+        public static bool OpenDiskAt(IBetaDiskDevice controller, int drive, string path, bool readOnly,
+            IUserQuery query, IUserMessage message)
+        {
+            var ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext != ".trd" && ext != ".scl") throw new InvalidDataException("Expected a TRD or SCL disk.");
+            return InsertDisk(controller, drive, path, ReadValidated(path), readOnly, query, message);
+        }
+
+        private static bool InsertDisk(IBetaDiskDevice controller, int drive, string path, byte[] data,
+            bool readOnly, IUserQuery query, IUserMessage message)
+        {
+            var visibility = controller as IHostFloppyVisibility;
+            if (drive < 0 || drive >= controller.FDD.Length ||
+                (visibility != null && !visibility.IsHostDriveVisible(drive))) return false;
             var prepared = new DiskImage();
             prepared.Init(700000);
             FormatSerializer loader = Path.GetExtension(path).Equals(".scl", StringComparison.OrdinalIgnoreCase)
@@ -130,7 +260,7 @@ namespace ZXMAK2.Serializers
             using (var transfer = new MemoryStream())
             {
                 new UdiSerializer(prepared).Serialize(transfer);
-                var disk = controller.FDD[choice.Index];
+                var disk = controller.FDD[drive];
                 if (disk.ModifyFlag != ModifyFlag.None)
                 {
                     var actions = query as IActionUserQuery;
@@ -142,7 +272,7 @@ namespace ZXMAK2.Serializers
                     {
                         // UDI preserves nonstandard tracks too; external source stays untouched.
                         var save = PortablePaths.NewSavePath(Path.ChangeExtension(Path.GetFileName(disk.FileName.Length == 0 ? "disk" : disk.FileName), ".udi"), "Floppy");
-                        controller.LoadManagers[choice.Index].SaveFileName(save);
+                        controller.LoadManagers[drive].SaveFileName(save);
                         message.Info("Disk changes saved:\n" + save);
                     }
                 }

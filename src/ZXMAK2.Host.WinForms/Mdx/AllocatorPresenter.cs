@@ -39,7 +39,12 @@ namespace ZXMAK2.Host.WinForms.Mdx
         private readonly List<IRenderer> _renderers = new List<IRenderer>();
         private readonly HashSet<IRenderer> _loaded = new HashSet<IRenderer>();
         private readonly HashSet<IRenderer> _failed = new HashSet<IRenderer>();
-        private readonly HashSet<IRenderer> _good = new HashSet<IRenderer>();
+        // Guarded by _syncRoot. Rebuild only when the set of layers or
+        // their resources change. A callback can change the next frame,
+        // never the snapshot currently being enumerated.
+        private static readonly IRenderer[] NoLayers = new IRenderer[0];
+        private IRenderer[] _activeLayers = NoLayers;
+        private bool _loadPending = true;
         private SubclassWindow _window;
         private Thread _thread;
         private bool _isRunning;
@@ -93,7 +98,8 @@ namespace ZXMAK2.Host.WinForms.Mdx
                 ErrorMessage = null;
                 IsRendering = false;
                 _window = CreateSubclassWindow(hwnd);
-                _good.Clear();
+                _activeLayers = NoLayers;
+                _loadPending = true;
                 _isRunning = true;
                 _thread = new Thread(RenderThreadProc);
                 _thread.IsBackground = false;
@@ -233,23 +239,23 @@ namespace ZXMAK2.Host.WinForms.Mdx
 
         public void Register(IRenderer renderer)
         {
-            ExecuteSynchronized(() => _renderers.Add(renderer));
+            lock (_syncRoot)
+            {
+                _renderers.Add(renderer);
+                _loadPending = true;
+            }
         }
 
         public void Unregister(IRenderer renderer)
         {
-            ExecuteSynchronized(() =>
+            lock (_syncRoot)
             {
-                if (_loaded.Contains(renderer))
-                {
-                    RendererUnload(renderer);
-                }
+                _loadPending = true;
+                _activeLayers = NoLayers;
+                RendererUnload(renderer);
                 _renderers.Remove(renderer);
-                if (_failed.Contains(renderer))
-                {
-                    _failed.Remove(renderer);
-                }
-            });
+                _failed.Remove(renderer);
+            }
         }
 
         #endregion IDeviceAllocator
@@ -267,6 +273,14 @@ namespace ZXMAK2.Host.WinForms.Mdx
             lock (_syncRoot)
             {
                 action();
+            }
+        }
+
+        internal void ExecuteSynchronized(Action<int, int> action, int width, int height)
+        {
+            lock (_syncRoot)
+            {
+                action(width, height);
             }
         }
 
@@ -392,23 +406,35 @@ namespace ZXMAK2.Host.WinForms.Mdx
 
         private void OnLoadCheck()
         {
-            if (_renderTarget == null)
+            if (_renderTarget == null || !_loadPending)
             {
                 return;
             }
-            _loaded
-                .Except(_renderers)
-                .ToList()
-                .ForEach(RendererUnload);
-            _renderers
-                .Except(_failed)
-                .Except(_loaded)
-                .ToList()
-                .ForEach(RendererLoad);
+
+            // Clear before callbacks: Register/Unregister called during a load
+            // must still trigger reconciliation at the next presentation.
+            _loadPending = false;
+            try
+            {
+                _loaded.Except(_renderers).ToList().ForEach(RendererUnload);
+                _renderers.Except(_failed).Except(_loaded).ToList().ForEach(RendererLoad);
+                // Keep registration order (video, OSD, icons) across device resets.
+                _activeLayers = _renderers
+                    .Where(r => _loaded.Contains(r) && !_failed.Contains(r))
+                    .Distinct()
+                    .ToArray();
+            }
+            catch
+            {
+                _loadPending = true;
+                throw;
+            }
         }
 
         private void OnUnload()
         {
+            _activeLayers = NoLayers;
+            _loadPending = true;
             _loaded
                 .ToList()
                 .ForEach(RendererUnload);
@@ -416,8 +442,8 @@ namespace ZXMAK2.Host.WinForms.Mdx
 
         private void RendererLoad(IRenderer renderer)
         {
-            if (_loaded.Contains(renderer) || 
-                _failed.Contains(renderer))
+            if (_loaded.Contains(renderer) || _failed.Contains(renderer) ||
+                !_renderers.Contains(renderer))
             {
                 return;
             }
@@ -425,7 +451,6 @@ namespace ZXMAK2.Host.WinForms.Mdx
             try
             {
                 renderer.Load();
-                _good.Add(renderer);
             }
             catch
             {
@@ -516,7 +541,7 @@ namespace ZXMAK2.Host.WinForms.Mdx
             _device.BeginScene().CheckError();
             try
             {
-                var renderers = _good.ToArray();
+                var renderers = _activeLayers;
                 foreach (var renderer in renderers)
                 {
                     try
@@ -525,7 +550,7 @@ namespace ZXMAK2.Host.WinForms.Mdx
                     }
                     catch
                     {
-                        _good.Remove(renderer);
+                        _loadPending = true;
                         _failed.Add(renderer);
                         throw;
                     }

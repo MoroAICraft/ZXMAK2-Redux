@@ -36,13 +36,13 @@ namespace ZXMAK2.Engine
             CpuMemoryAccess access, ref byte value);
         internal CompleteMemoryProc CompleteMemoryAccess;
         internal Action InvalidateMemoryBuffer;
-        internal Action<ushort> ApplyPortTiming;
+        internal Action<ushort, bool> ApplyPortTiming;
 
-        private void ApplyCpuPortTiming(ushort address)
+        private void ApplyCpuPortTiming(ushort address, bool write)
         {
             var timing = ApplyPortTiming;
             if (timing != null)
-                timing(address);
+                timing(address, write);
         }
 
         private void CompleteMemory(ushort address, CpuMemoryAccess access, ref byte value)
@@ -289,7 +289,7 @@ namespace ZXMAK2.Engine
         {
             SynchronizeCpuClock();
             InvalidateBuffer();
-            ApplyCpuPortTiming(addr);
+            ApplyCpuPortTiming(addr, false);
             var result = m_cpu.BUS;
             var handler = m_mapReadPort[addr];
             if (handler != null)
@@ -316,7 +316,7 @@ namespace ZXMAK2.Engine
         {
             SynchronizeCpuClock();
             InvalidateBuffer();
-            ApplyCpuPortTiming(addr);
+            ApplyCpuPortTiming(addr, true);
             var handler = m_mapWritePort[addr];
             if (handler != null)
             {

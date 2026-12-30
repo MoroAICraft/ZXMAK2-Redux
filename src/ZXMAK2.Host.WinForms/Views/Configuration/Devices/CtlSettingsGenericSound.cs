@@ -53,7 +53,7 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
             m_bmgr = bmgr;
             m_busDevice = device;
             m_device = device as ISoundRenderer;
-            var ula = m_bmgr.FindDevice<UlaPentEvo>();
+            var ula = m_bmgr.FindDevice<IEvoAudioSlots>();
             txtDevice.Text = "Internal music";
             var value = device != null
                 ? GetPentEvoVolume(device)
@@ -84,7 +84,7 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
         {
             if (!m_isPentEvoSelector)
                 return;
-            var ula = m_bmgr.FindDevice<UlaPentEvo>();
+            var ula = m_bmgr.FindDevice<IEvoAudioSlots>();
             if (omniSoundEnabled && !m_omniSoundOverride && ula != null &&
                 cbxPentEvoDevice.SelectedIndex > 0)
                 ula.OmniSoundPreviousMusic = cbxPentEvoDevice.SelectedIndex == 2
@@ -190,7 +190,7 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
 
         private void SynchronizePentEvoSetting(int selection)
         {
-            var ula = m_bmgr.FindDevice<UlaPentEvo>();
+            var ula = m_bmgr.FindDevice<IEvoAudioSlots>();
             if (ula != null)
             {
                 ula.InternalSound = selection == 2

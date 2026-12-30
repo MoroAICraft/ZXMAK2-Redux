@@ -31,6 +31,8 @@ namespace ZXMAK2.Engine
         private string m_description = "N/A";
         private bool m_isConfigUpdate;
         private string m_configFileName = string.Empty;
+        private bool m_profileManaged;
+        private bool m_profileReady = true;
 
 
         private IHostService m_host;
@@ -132,7 +134,8 @@ namespace ZXMAK2.Engine
             m_isConfigUpdate = true;
             try
             {
-                Spectrum.BusManager.SaveConfigXml(busNode);
+                if (m_profileManaged) Spectrum.BusManager.SaveConfigXmlChecked(busNode);
+                else Spectrum.BusManager.SaveConfigXml(busNode);
             }
             finally
             {
@@ -151,6 +154,38 @@ namespace ZXMAK2.Engine
         public void OpenConfig(string fileName)
         {
             fileName = Path.GetFullPath(fileName);
+            if (m_profileManaged)
+            {
+                if (IsRunning) throw new InvalidOperationException("Stop the machine before importing a profile.");
+                var imported = MachineProfiles.Read(fileName);
+                var sourceRoot = Path.GetDirectoryName(fileName);
+                if (imported.DocumentElement.GetAttribute("pathsRelativeTo") == "Emulator")
+                {
+                    if (PortablePaths.IsInternal(fileName)) sourceRoot = PortablePaths.Root;
+                    else
+                    {
+                        while (sourceRoot != null && !File.Exists(Path.Combine(sourceRoot, "ZXMAK2.exe")))
+                            sourceRoot = Path.GetDirectoryName(sourceRoot);
+                        if (sourceRoot == null)
+                            throw new InvalidDataException("Import this profile with its emulator folder so relative media paths can be resolved.");
+                    }
+                }
+                RebaseMediaPaths(imported, sourceRoot);
+                var state = MachineProfiles.Capture(fileName);
+                var descriptorPath = Path.ChangeExtension(fileName, ".vmide");
+                if (state[descriptorPath] != null)
+                {
+                    var descriptor = new XmlDocument();
+                    using (var stream = new MemoryStream(state[descriptorPath])) descriptor.Load(stream);
+                    RebaseMediaPaths(descriptor, sourceRoot);
+                    using (var stream = new MemoryStream())
+                    { descriptor.Save(stream); state[descriptorPath] = stream.ToArray(); }
+                }
+                var importedState = new Dictionary<string, byte[]>();
+                foreach (var pair in state) importedState[Path.GetExtension(pair.Key)] = pair.Value;
+                SwitchProfile(imported.DocumentElement["Bus"], false, importedState);
+                return;
+            }
             if (!PortablePaths.IsInternal(fileName))
             {
                 var sourceFolder = Path.GetDirectoryName(fileName);
@@ -186,9 +221,16 @@ namespace ZXMAK2.Engine
             }
         }
 
+        private static void RebaseMediaPaths(XmlDocument xml, string sourceRoot)
+        {
+            foreach (XmlAttribute reference in xml.SelectNodes("//@fileName|//@ideImage|//@sdImage|//@sdPath|//@neoGsSdImage"))
+                if (!string.IsNullOrWhiteSpace(reference.Value) && !Path.IsPathRooted(reference.Value))
+                    reference.Value = PortablePaths.Store(Path.Combine(sourceRoot, reference.Value));
+        }
+
         public void SaveConfig()
         {
-            if (!string.IsNullOrEmpty(m_configFileName))
+            if (m_profileReady && !string.IsNullOrEmpty(m_configFileName))
             {
                 PortablePaths.WriteAtomic(m_configFileName, SaveConfig);
             }
@@ -199,6 +241,8 @@ namespace ZXMAK2.Engine
             fileName = Path.GetFullPath(fileName);
             PortablePaths.RequireInternal(fileName);
             PortablePaths.WriteAtomic(fileName, SaveConfig);
+            // Export must not redirect live devices' cached state paths.
+            if (m_profileManaged) return;
             m_configFileName = fileName;
             Spectrum.BusManager.MachineFile = m_configFileName;
         }
@@ -220,6 +264,7 @@ namespace ZXMAK2.Engine
         {
             var xml = new XmlDocument();
             var root = xml.AppendChild(xml.CreateElement("VirtualMachine"));
+            ((XmlElement)root).SetAttribute("pathsRelativeTo", "Emulator");
             SaveConfigXml(root);
             xml.Save(stream);
         }
@@ -354,6 +399,111 @@ namespace ZXMAK2.Engine
             Spectrum.Init();
             Spectrum.DebugReset();
             Spectrum.BusManager.SetDebuggable(this);
+        }
+
+        public string ConfigFileName { get { return m_configFileName; } }
+
+        public void InitProfile(string fileName)
+        {
+            var profile = MachineProfiles.Read(fileName);
+            MachineProfiles.ValidateFile(fileName, profile.DocumentElement["Bus"]);
+            m_profileManaged = true;
+            m_profileReady = false;
+            m_configFileName = fileName;
+            Spectrum.BusManager.MachineFile = fileName;
+            m_isConfigUpdate = true;
+            try
+            {
+                Spectrum.Init(profile.DocumentElement["Bus"]);
+                Spectrum.DebugReset();
+                Spectrum.BusManager.SetDebuggable(this);
+                m_profileReady = true;
+            }
+            finally { m_isConfigUpdate = false; }
+            MachineProfiles.Select(fileName);
+        }
+
+        /// <summary>Caller has confirmed pending media and stopped the guest.</summary>
+        public void SwitchProfile(XmlNode nextBus, bool factoryReset = false,
+            IDictionary<string, byte[]> importedState = null)
+        {
+            if (IsRunning) throw new InvalidOperationException("Stop the machine before switching profiles.");
+            if (!m_profileManaged || !m_profileReady)
+                throw new InvalidOperationException("No active machine profile.");
+            if (m_host.IsCaptured) m_host.Uncapture();
+            var destination = MachineProfiles.FileForId(MachineProfiles.GetId(nextBus));
+            var previous = m_configFileName;
+            var next = MachineProfiles.FromBus(nextBus);
+            MachineProfiles.ValidateFile(previous, MachineProfiles.Read(previous).DocumentElement["Bus"]);
+            if (factoryReset && !string.Equals(previous, destination, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Factory reset may only change the active profile.");
+            // Validate/serialize before detaching anything. A failed write leaves the guest intact.
+            MachineProfiles.CheckWritableSelection();
+            MachineProfiles.CheckWritableState(previous);
+            MachineProfiles.CheckWritableState(destination);
+            SaveConfig();
+            var previousConfig = MachineProfiles.Read(previous);
+            var savedTarget = MachineProfiles.Capture(destination);
+            bool targetTouched = false;
+            m_profileReady = false;
+            m_isConfigUpdate = true;
+            try
+            {
+            // Disconnect may change a floppy's path after saving. Persist that final path.
+                Spectrum.BusManager.DisconnectChecked();
+                PortablePaths.WriteAtomic(previous, SaveConfig);
+                previousConfig = MachineProfiles.Read(previous);
+                // Include changes flushed on disconnect when resetting the current profile.
+                savedTarget = MachineProfiles.Capture(destination);
+                targetTouched = true;
+                if (factoryReset)
+                    foreach (var extension in MachineProfiles.StateExtensions)
+                        if (extension != ".vmz") File.Delete(Path.ChangeExtension(destination, extension));
+                if (importedState != null)
+                    foreach (var extension in MachineProfiles.StateExtensions)
+                    {
+                        if (extension == ".vmz") continue;
+                        var data = importedState[extension];
+                        var path = Path.ChangeExtension(destination, extension);
+                        if (data == null) { if (File.Exists(path)) File.Delete(path); }
+                        else PortablePaths.WriteAtomic(path, stream => stream.Write(data, 0, data.Length));
+                    }
+                PortablePaths.WriteAtomic(destination, stream => next.Save(stream));
+                LoadProfileDevices(destination, next);
+                PortablePaths.WriteAtomic(destination, SaveConfig);
+                MachineProfiles.Select(destination);
+                m_profileReady = true;
+            }
+            catch (Exception error)
+            {
+                try
+                {
+                    Spectrum.BusManager.Disconnect();
+                    if (targetTouched) MachineProfiles.Restore(savedTarget);
+                    LoadProfileDevices(previous, previousConfig);
+                    // Select(destination) is the final atomic commit. Retrying the
+                    // same locked selector here would disable saves and switching
+                    // even after the previous profile is fully connected again.
+                    m_profileReady = true;
+                }
+                catch (Exception restoreError)
+                {
+                    throw new AggregateException("Profile restore failed. The machine is stopped; saved profiles are retained.", error, restoreError);
+                }
+                throw;
+            }
+            finally { m_isConfigUpdate = false; }
+        }
+
+        private void LoadProfileDevices(string path, XmlDocument profile)
+        {
+            Spectrum.BusManager.Clear();
+            m_configFileName = path;
+            Spectrum.BusManager.MachineFile = path;
+            m_name = "ZX Spectrum Clone";
+            m_description = "N/A";
+            Spectrum.BusManager.LoadConfigXmlChecked(profile.DocumentElement["Bus"]);
+            DoPowerCycle();
         }
 
         private unsafe void runThreadProc()
@@ -514,6 +664,7 @@ namespace ZXMAK2.Engine
         {
             lock (m_sync)
             {
+                if (!m_profileReady || !Spectrum.BusManager.IsConnected) return;
                 if (IsRunning)
                 {
                     return;

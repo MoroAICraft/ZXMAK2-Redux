@@ -1,0 +1,24 @@
+﻿Воспроизведение сборки v195, редакция r1
+Используйте две отдельные папки для распаковки Source и Clean из этого же комплекта.
+Вам нужны Visual Studio 2022 Build Tools с MSBuild, .NET Framework 4.6.2 targeting pack,
+CorFlags из Windows SDK, PowerShell 7 и rustc 1.101.0 x86_64-pc-windows-gnu.
+Дальше показан пример из корня распакованных исходников. Пути замените своими.
+Папка C:\Test\ZXMAK2-Redux-v195-Clean должна быть свежераспакованной копией Clean.
+Папки для вывода должны быть новыми. Не запускайте на рабочих установках.
+
+$ErrorActionPreference = 'Stop'
+& .\tools\Vdac4LX7\Build.ps1 -OutputDir C:\Test\rust195
+& .\tools\LX7Reproduction\Rebuild.ps1 -Version 195 -Runtime C:\Test\ZXMAK2-Redux-v195-Clean -Output C:\Test\managed195 -Worker C:\Test\rust195\Vdac4LX7.exe
+
+Если rustc отсутствует в PATH, передайте первой команде параметр -Rustc с полным путём к rustc.exe.
+Проверьте PASS для x86 и отдельного процесса x64. Запускайте ZXMAK2.exe из копии Clean.
+Rebuild.ps1 копирует src/ZXMAK2/machines.config из Source в Config/machines.config.
+Rebuild.ps1 также устанавливает ROMS.PAK из Source и справку из папки docs.
+Эти же шаблоны встраиваются в ZXMAK2.Engine.dll. Сохраните оба файла из одной сборки.
+Для TS-Conf сохраните Resources\ROMs\ts-bios.rom из Clean той же версии. Образ TS-BIOS при сборке не создаётся. Демонстрационная SD в комплект не входит.
+Основная программа запускается в режиме x86. Скрипт собирает полное решение ZXVM.sln, включая Test.exe с тремя тестовыми снимками. Test.exe и Test.exe.config входят в Clean. Отдельный Vdac4LX7.exe требует Windows x64.
+Исходники ядра и лицензия входят в tools/Vdac4LX7. Использовать другой EXE вместо сборки
+из этих исходников нельзя при независимой проверке. Точные ресурсы, ранее собранные
+библиотеки устройств и прошивка берутся из Clean. Их пересборка в этот сценарий не входит.
+В локальном комплекте для проверки есть SHA256SUMS.txt и Verification/inventory.json.
+Отличия времени линковки и MVID возможны, хеши относятся к выданным экземплярам.

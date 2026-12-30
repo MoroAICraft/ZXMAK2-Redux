@@ -162,20 +162,8 @@ namespace ZXMAK2.Hardware.Evo
                 NativeMethods.Generate(m_core, m_nativeBuffer,
                     (uint)count);
             }
-            for (var output = m_renderSample; output < target; output++)
-            {
-                var source = output - m_renderSample;
-                var left = m_core == IntPtr.Zero ? 0 :
-                    m_nativeBuffer[source * 2];
-                var right = m_core == IntPtr.Zero ? 0 :
-                    m_nativeBuffer[source * 2 + 1];
-                var gain = Volume / 100D;
-                WritePcmSample(output,
-                    (short)Math.Max(short.MinValue, Math.Min(short.MaxValue,
-                        (int)(left * gain))),
-                    (short)Math.Max(short.MinValue, Math.Min(short.MaxValue,
-                        (int)(right * gain))));
-            }
+            WriteStereoPcm(m_renderSample, m_core == IntPtr.Zero ? null : m_nativeBuffer,
+                count, Volume);
             m_renderSample = target;
         }
 

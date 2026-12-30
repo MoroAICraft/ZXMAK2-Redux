@@ -9,7 +9,9 @@ using System;
 
 namespace ZXMAK2.Hardware.General
 {
-    public class KempstonMouseDevice : BusDeviceBase, IMouseDevice
+    public enum KempstonButtonMapping { Standard, Reverse, Auto }
+
+    public class KempstonMouseDevice : BusDeviceBase, IOptionalMouseDevice
     {
         #region Fields
 
@@ -21,6 +23,9 @@ namespace ZXMAK2.Hardware.General
         private int m_portY;
         private int m_maskB;
         private int m_portB;
+        private IMouseState m_state;
+        private int m_capture;
+        private bool m_waitRelease, m_autoSelected, m_autoReverse;
         
         #endregion Fields
 
@@ -29,6 +34,8 @@ namespace ZXMAK2.Hardware.General
         {
             Category = BusDeviceCategory.Mouse;
             Name = "MOUSE KEMPSTON";
+            Enabled = true;
+            ButtonMapping = KempstonButtonMapping.Standard;
 
             var mask = 0xFFFF;// 0x05FF;
             m_noDos = true;
@@ -43,6 +50,20 @@ namespace ZXMAK2.Hardware.General
 
 
         #region Properties
+
+        public bool Enabled { get; private set; }
+        public KempstonButtonMapping ButtonMapping { get; private set; }
+
+        public void SetOptions(bool enabled, KempstonButtonMapping mapping)
+        {
+            if (!Enum.IsDefined(typeof(KempstonButtonMapping), mapping))
+                throw new ArgumentOutOfRangeException("mapping");
+            if (Enabled == enabled && ButtonMapping == mapping) return;
+            Enabled = enabled;
+            ButtonMapping = mapping;
+            MouseState = null;
+            OnConfigChanged();
+        }
 
         public bool NoDos
         {
@@ -117,13 +138,21 @@ namespace ZXMAK2.Hardware.General
         protected override void OnConfigLoad(XmlNode node)
         {
             base.OnConfigLoad(node);
-            NoDos = Utils.GetXmlAttributeAsBool(node, "noDos", NoDos);
-            MaskX = Utils.GetXmlAttributeAsInt32(node, "maskX", MaskX);
-            PortX = Utils.GetXmlAttributeAsInt32(node, "portX", PortX);
-            MaskY = Utils.GetXmlAttributeAsInt32(node, "maskY", MaskY);
-            PortY = Utils.GetXmlAttributeAsInt32(node, "portY", PortY);
-            MaskB = Utils.GetXmlAttributeAsInt32(node, "maskB", MaskB);
-            PortB = Utils.GetXmlAttributeAsInt32(node, "portB", PortB);
+            // BusManager can reuse this object across machines. Missing fields
+            // must not inherit the previous machine's TS-Conf masks or DOS gate.
+            NoDos = Utils.GetXmlAttributeAsBool(node, "noDos", true);
+            MaskX = Utils.GetXmlAttributeAsInt32(node, "maskX", 0xFFFF);
+            PortX = Utils.GetXmlAttributeAsInt32(node, "portX", 0xFBDF);
+            MaskY = Utils.GetXmlAttributeAsInt32(node, "maskY", 0xFFFF);
+            PortY = Utils.GetXmlAttributeAsInt32(node, "portY", 0xFFDF);
+            MaskB = Utils.GetXmlAttributeAsInt32(node, "maskB", 0xFFFF);
+            PortB = Utils.GetXmlAttributeAsInt32(node, "portB", 0xFADF);
+            // Through v185, the right button always drove D0. New templates
+            // explicitly specify Standard. A legacy saved device keeps D0 right.
+            var mapping = Utils.GetXmlAttributeAsEnum(node, "buttonMapping", KempstonButtonMapping.Reverse);
+            if (!Enum.IsDefined(typeof(KempstonButtonMapping), mapping)) mapping = KempstonButtonMapping.Reverse;
+            SetOptions(Utils.GetXmlAttributeAsBool(node, "enabled", true), mapping);
+            MouseState = null;
         }
 
         protected override void OnConfigSave(XmlNode node)
@@ -136,6 +165,8 @@ namespace ZXMAK2.Hardware.General
             Utils.SetXmlAttribute(node, "portY", PortY);
             Utils.SetXmlAttribute(node, "maskB", MaskB);
             Utils.SetXmlAttribute(node, "portB", PortB);
+            Utils.SetXmlAttribute(node, "enabled", Enabled);
+            Utils.SetXmlAttribute(node, "buttonMapping", ButtonMapping.ToString());
         }
 
 
@@ -146,6 +177,7 @@ namespace ZXMAK2.Hardware.General
             // update description...
             var builder = new StringBuilder();
             builder.Append("KEMPSTON MOUSE");
+            builder.Append(Enabled ? " — " + ButtonMapping : " — Off");
             builder.Append(Environment.NewLine);
             builder.Append(Environment.NewLine);
             builder.Append(string.Format("NoDos: {0}", NoDos));
@@ -185,6 +217,8 @@ namespace ZXMAK2.Hardware.General
 
         public override void BusDisconnect()
         {
+            MouseState = null;
+            m_memory = null;
         }
 
         #endregion
@@ -192,7 +226,35 @@ namespace ZXMAK2.Hardware.General
 
         #region IMouseDevice Members
 
-		public IMouseState MouseState { get; set; }
+        public IMouseState MouseState
+        {
+            get { return m_state; }
+            set
+            {
+                m_state = Enabled ? value : null;
+                var captured = m_state as ICapturedMouseState;
+                int id = m_state == null ? 0 : captured == null ? -1 : captured.CaptureId;
+                if (m_capture != id)
+                {
+                    m_capture = id;
+                    m_waitRelease = true;
+                    m_autoSelected = m_autoReverse = false;
+                }
+                if (id == 0 || ButtonMapping != KempstonButtonMapping.Auto || m_autoSelected) return;
+
+                // Choose once per capture on a sampled edge, not on port reads.
+                // Ignore the double-click that acquired the mouse. A chord must
+                // be fully released before either button can become primary.
+                int pair = m_state.Buttons & 3;
+                if (pair == 0) m_waitRelease = false;
+                else if (pair == 3) m_waitRelease = true;
+                else if (!m_waitRelease)
+                {
+                    m_autoSelected = true;
+                    m_autoReverse = pair == 2;
+                }
+            }
+        }
 		
         #endregion
 
@@ -201,18 +263,22 @@ namespace ZXMAK2.Hardware.General
 
         private void ReadPortBtn(ushort addr, ref byte value, ref bool handled)
         {
-            if (handled || (m_memory != null && m_memory.DOSEN))
+            if (!Enabled || handled || (m_memory != null && m_memory.DOSEN))
                 return;
             handled = true;
-			
-            var b = MouseState != null ? MouseState.Buttons : 0;
-			b = ((b & 1) << 1) | ((b & 2) >> 1) | (b & 0xFC);			// D0 - right, D1 - left, D2 - middle
-			value = (byte)(b ^ 0xFF);     //  Kempston mouse buttons
+
+            var b = m_state == null ? 0 : m_state.Buttons;
+            var captured = m_state as ICapturedMouseState;
+            if (m_capture == 0 || (captured != null && captured.CaptureId != m_capture)) b = 0;
+            if (ButtonMapping == KempstonButtonMapping.Auto && !m_autoSelected) b &= ~3;
+            if (ButtonMapping == KempstonButtonMapping.Reverse || m_autoReverse)
+                b = ((b & 1) << 1) | ((b & 2) >> 1) | (b & 0xFC);
+            value = (byte)(b ^ 0xFF);
         }
 
         private void ReadPortX(ushort addr, ref byte value, ref bool handled)
         {
-            if (handled || (m_memory != null && m_memory.DOSEN))
+            if (!Enabled || handled || (m_memory != null && m_memory.DOSEN))
                 return;
             handled = true;
 			
@@ -222,7 +288,7 @@ namespace ZXMAK2.Hardware.General
 
         private void ReadPortY(ushort addr, ref byte value, ref bool handled)
         {
-            if (handled || (m_memory != null && m_memory.DOSEN))
+            if (!Enabled || handled || (m_memory != null && m_memory.DOSEN))
                 return;
             handled = true;
 			

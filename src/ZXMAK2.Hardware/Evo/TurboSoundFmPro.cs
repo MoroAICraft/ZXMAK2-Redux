@@ -47,6 +47,7 @@ namespace ZXMAK2.Hardware.Evo
         };
 
         private byte m_configuration;
+        private TsConf.MemoryTsConf m_ts;
         private int m_volume;
 
         public TurboSoundFmPro()
@@ -160,6 +161,7 @@ namespace ZXMAK2.Hardware.Evo
                     device.BusInit(bmgr);
             }
 
+            m_ts = bmgr.FindDevice<TsConf.MemoryTsConf>();
             bmgr.Events.SubscribeWrIo(AyMask, AyAddressPort, WriteAddressPort);
             bmgr.Events.SubscribeRdIo(AyMask, AyAddressPort, ReadPort);
             bmgr.Events.SubscribeWrIo(AyMask, AyDataPort, WriteDataPort);
@@ -264,6 +266,7 @@ namespace ZXMAK2.Hardware.Evo
             byte value,
             ref bool handled)
         {
+            if (m_ts != null && m_ts.FloppyPortsOpen) return;
             if ((address & 0x0100) != 0)
                 m_saa.RegAddr = value;
             else
@@ -666,6 +669,12 @@ namespace ZXMAK2.Hardware.Evo
                 Array.Clear(m_externalPcm, 0, bytes);
 
             int volume = Volume;
+            if (BitConverter.IsLittleEndian && (volume == 100 || !m_clockEnabled))
+            {
+                CopyLittleEndianPcm(m_renderSample, m_externalPcm, samples);
+                m_renderSample = target;
+                return;
+            }
             for (int i = 0; i < samples; i++)
             {
                 int offset = i * 4;

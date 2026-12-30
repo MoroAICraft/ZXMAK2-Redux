@@ -1,82 +1,62 @@
-# Building ZXMAK2-Redux 0.107
+# Building ZXMAK2-Redux 0.195
 
-Clone tag `v0.107` or extract `ZXMAK2-Redux-0.107-Source.zip`. The
-ZX-OmniSound snapshot is included; `git submodule update` is not required.
+Use the matching **Source and Clean** archives. Extract each into a new,
+separate, writable directory. Rebuild replaces files in the disposable Clean
+directory. Keep all user profiles, ROMs and media outside it. See the
+[Russian instructions](../tools/LX7Reproduction/REBUILD_RU.txt) and
+[user guide](Help/index.html).
 
-Use Windows, Visual Studio Build Tools 2022 (or compatible MSBuild) with the
-.NET desktop build tools and the .NET Framework 4.6.2 targeting pack.
-The emulator uses x86 native libraries even on 64-bit Windows.
-
-From the repository root:
-
-```powershell
-powershell -NoProfile -File tools/Build.ps1 -Output C:\Build\ZXMAK2-Redux-0.107
-```
-
-The script locates MSBuild through vswhere. You may pass `-MSBuild` explicitly.
-Choose a new writable output directory. Without `-Output`, the output goes to
-`artifacts/managed`. This output is not a complete
-portable distribution: run the release ZIP for the full Config/Resources/ROM
-layout. Do not copy a new DLL into an unrelated installed version.
-
-Native source and notices are included under `src/Libraries` and
-`src/ZX-OmniSound/native`; bundled native DLLs are used by the managed build.
-Individual native rebuilds use their own toolchains/instructions.
-The historical solution can report two missing code-analysis ruleset warnings;
-these do not prevent the managed build.
-
-## Rebuilding the SAA library inherited from 0.106
-
-No native library or audio algorithm changed in 0.107. The following recipe
-is retained from 0.106; it is not required for this tape-control update.
-
-Source, a scalar reference and retained licenses: `src/Libraries/SAASound`.
-Use **Zig 0.15.2**:
+Use Windows x64, PowerShell 7, Visual Studio 2022 Build Tools with MSBuild,
+the .NET Framework 4.6.2 targeting pack, CorFlags (Windows SDK) and GNU
+x64 rustc 1.101.0 with its linker. From the extracted source root run
 
 ```powershell
-powershell -NoProfile -File src/Libraries/SAASound/Build.ps1 -Zig C:\Tools\zig-0.15.2\zig.exe -Output C:\Build\SAA-0.106
+$ErrorActionPreference = 'Stop'
+& .\tools\Vdac4LX7\Build.ps1 -OutputDir C:\Test\rust195
+& .\tools\LX7Reproduction\Rebuild.ps1 -Version 195 -Runtime C:\Test\ZXMAK2-Redux-v195-Clean -Output C:\Test\managed195 -Worker C:\Test\rust195\Vdac4LX7.exe
 ```
 
-The script selects `x86-windows.win7-gnu`, `-O2`, without fast-math or a
-host-specific CPU target. Add `-Scalar` for the control implementation.
-The emulator still requests 64x oversampling. Retain the BSD/minIni/toolchain
-notices in binary distributions. This DLL preserves the C interface used by
-ZXMAK2, not arbitrary compiler-specific C++ factory APIs. Windows 7 target/import
-checks do not constitute a real Windows 7 runtime test. The other inherited
-native dependencies were not all rebuilt in the v106 test cycle.
+Both output paths must be unused. If rustc is outside PATH, add
+`-Rustc C:\path\to\rustc.exe` to the first command. Check for the x86
+architecture test and the separate x64 worker PASS. Launch `ZXMAK2.exe`
+from the rebuilt Clean folder. Clean starts in BaseConf. For TS-Conf, select
+**ZX-Evo TS-Conf** in the machine list. See [Help](Help/index.html).
+For SD boot, use your own card with `boot.$C` at its root.
 
-## Source identity and tests
+This rebuild compiles the managed solution and the standalone Rust process.
+It installs matching machine templates, ROMS.PAK, Help and the worker license.
+The x86 host runs separately from the AMD64 worker. Clean includes the x86 diagnostic runner Test.exe with Test.exe.config. The normal distribution build uses src/ZXVM.sln and includes the three test snapshots embedded by the Test project. The optional src/ZXVM.Runtime.slnf filter opens only the application projects for development. The unused bootgs.rom is omitted. For distribution builds the compiler uses deterministic output without private PDB paths. If the optional Visual Studio FxCop rule sets are unavailable, the standalone build falls back to src/.targets/ZXMAK2.ruleset. Compiler
+timestamps and module IDs can change between builds. Compare the issued
+files with the kit inventory before rebuilding.
 
-The uploaded Source ZIP is the exact verified v107 Tape TEST snapshot, SHA256:
-`64AA018C728560CBF874A444428D79F145B7AA355528F0520DBE08960A6D37D8`.
-It was independently rebuilt and checked before publication. The repository has
-the same source with updated public documentation; older FFmpeg distribution
-dependencies already tracked in the repository remain.
+## Inputs supplied by Clean
 
-`tools/TapeV107` contains tape state, menu/ROM and regression probes. The original
-suite checked 51 state/UI/persistence/geometry cases, all four Quick/Auto modes
-and repeat loading. `tools/AudioV106` retains the exact PCM/state, boundary and
-guest-control probes from the parent audio update.
-Some orchestration scripts reference the original private test workspace and
-fixtures. Adjust paths for a new disposable test workspace; do not run them
-against working media. Music, NedoOS, OmniPlayer and external MoonSound instrument
-ROMs are not included. Historical TEST labels in the verified snapshot remain.
-Managed DLLs go in `Lib/Managed`, native DLLs in `Lib/Native`; EXEs, configs,
-`ROMS.PAK` and `boot.zip` remain at the portable runtime root.
+- Prebuilt x86 libraries in `Lib/Native` are omni_midi, omni_opn, SAASound,
+  vdac4_3d, vdac4_player, ymfm_opl3 and ymfm_opl4. This procedure does
+  not recompile them or third-party assemblies in `Lib/Managed`.
+- Keep the launcher configurations, static resources, `boot.zip`, the
+  GeneralUser-GS bank and `Resources/ROMs/ts-bios.rom` from the matching
+  Clean. This file is required for TS-Conf. The rebuild does not generate
+  a TS-BIOS image. A source tree alone does not reproduce a portable kit.
+- Supply optional MultiSound Max GS and YRW801-M data separately as described
+  in [README](../README.md). Neither file is required for a clean boot.
+  No personal SD card or game data is required for the rebuild.
 
-## По-русски
+## Rendering checks
 
-Скачайте исходники 0.107 или клонируйте тег `v0.107`. ZX-OmniSound уже включён:
-доступ к дискам разработчика и отдельному репозиторию не требуется.
-Нужны Windows, MSBuild/Visual Studio Build Tools с инструментами .NET desktop
-и targeting pack .NET Framework 4.6.2. Команда выше собирает управляемую часть
-в указанный новый каталог; готовый переносимый комплект берите из Releases.
-Исходники native-библиотек и их лицензии также включены, но их отдельная
-пересборка требует соответствующих инструментов. Исторические инструкции
-в остальных каталогах описывают прежние этапы, а не текущий порядок сборки.
+The pixel shader is embedded. The application does not need a shader compiler. See [shader sources and hardware tests](../tools/TsConf191/README.md).
 
-В 0.107 native-библиотеки и алгоритмы звука не менялись. Для отдельной
-пересборки SAASound из 0.106 используйте Zig 0.15.2 и вторую команду.
-Компилятор для обычного запуска не нужен. Source ZIP сохранён без изменения
-проверенного снимка v107; в репозитории обновлены публичные инструкции и описание
-выпуска. Проверки ленты и сохранённые результаты звука: [примечания](releases/0.107.md).
+## Recording
+
+The recorder uses the managed host and an external FFmpeg process at run time. FFmpeg is optional for emulation and is not included in the kits. See [runtime setup](Recording.txt) and [recorder tests](../tools/TsConf192/README.md). The reference tests use FFmpeg 7 and ffprobe from the same package.
+
+## Tape timing and CD volume
+
+In PowerShell 7 from the source root, set $clean to a freshly extracted Clean directory. Use a new output directory for each probe. Both scripts copy the runtime before testing.
+
+```powershell
+.\tools\TsConf193\VerifyMedia193.ps1 -Repository $PWD -Clean $clean -Output C:\Test\media193
+.\tools\TsConf193\VerifyAnalog193.ps1 -Repository $PWD -Clean $clean -Output C:\Test\analog193
+```
+
+These checks use synthetic pulses and a generated loading fixture. They check WAV and CSW timings, ROM loading in Spectrum 48 and BaseConf, and the CD volume control. No physical CD or tape drive is involved.

@@ -44,7 +44,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="FastColoredTextBox, Version=2.14.0.0, Culture=neutral, processorArchitecture=MSIL">
+    <Reference Include="FastColoredTextBox, Version=2.16.3.0, Culture=neutral, PublicKeyToken=fb8aa12b994ef61b, processorArchitecture=MSIL">
       <SpecificVersion>False</SpecificVersion>
       <HintPath>..\Libraries\FastColoredTextBox.dll</HintPath>
     </Reference>

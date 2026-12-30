@@ -15,6 +15,7 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
     /// </summary>
     public sealed class CtlSettingsPentEvoZxBus : ConfigScreenControl
     {
+        private readonly GroupBox m_slots;
         private readonly CheckBox m_slot1Enabled;
         private readonly ComboBox m_slot1Device;
         private readonly CheckBox m_slot2Enabled;
@@ -35,6 +36,8 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
         private readonly CheckBox m_maxSoundDrive;
         private readonly CheckBox m_maxTsFmSaaCompatibility;
         private readonly Label m_maxEffective;
+        private readonly Lazy<string> m_maxGsWarning =
+            new Lazy<string>(ZxMultiSoundCore.GetMaxGsRomWarning);
         private readonly GroupBox m_extremeSwitches;
         private readonly CheckBox m_extremePevo;
         private readonly CheckBox m_extremeDisableYm;
@@ -43,7 +46,7 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
         private readonly GroupBox m_opl3Settings;
         private readonly NumericUpDown m_opl3Volume;
         private BusManager m_bmgr;
-        private UlaPentEvo m_device;
+        private IEvoAudioSlots m_device;
         private bool m_updatingSlots;
 
         public event EventHandler ConfigurationChanged;
@@ -147,25 +150,26 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
             AutoScroll = true;
             Size = new Size(300, 430);
 
-            var slots = new GroupBox();
-            slots.Text = "ZXBUS expansion slots:";
-            slots.Location = new Point(4, 4);
-            slots.Size = new Size(292, 160);
-            slots.Anchor = AnchorStyles.Top | AnchorStyles.Left |
+            m_slots = new GroupBox();
+            m_slots.Text = "ZXBUS expansion slots:";
+            m_slots.Location = new Point(4, 4);
+            m_slots.Size = new Size(292, 160);
+            m_slots.Anchor = AnchorStyles.Top | AnchorStyles.Left |
                 AnchorStyles.Right;
-            Controls.Add(slots);
+            Controls.Add(m_slots);
 
-            m_slot1Enabled = CreateSlotCheckBox(slots, "Slot 1 active", 28);
-            m_slot1Device = CreateSlotComboBox(slots, 112, 24);
-            m_slot2Enabled = CreateSlotCheckBox(slots, "Slot 2 active", 70);
-            m_slot2Device = CreateSlotComboBox(slots, 112, 66);
+            m_slot1Enabled = CreateSlotCheckBox(m_slots, "Slot 1 active", 28);
+            m_slot1Device = CreateSlotComboBox(m_slots, 112, 24);
+            m_slot2Enabled = CreateSlotCheckBox(m_slots, "Slot 2 active", 70);
+            m_slot2Device = CreateSlotComboBox(m_slots, 112, 66);
             var slotHint = new Label();
             slotHint.AutoSize = false;
             slotHint.Location = new Point(10, 119);
+            slotHint.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             slotHint.Size = new Size(272, 34);
             slotHint.Text = "Both connectors are equivalent. One board of " +
                 "each type may be installed.";
-            slots.Controls.Add(slotHint);
+            m_slots.Controls.Add(slotHint);
 
             m_multiSoundSwitches = new GroupBox();
             m_multiSoundSwitches.Text = "ZX-MultiSound Rev.A2 switches:";
@@ -189,6 +193,7 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
             m_effective = new Label();
             m_effective.AutoSize = false;
             m_effective.Location = new Point(10, 184);
+            m_effective.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             m_effective.Size = new Size(272, 66);
             m_multiSoundSwitches.Controls.Add(m_effective);
 
@@ -213,6 +218,7 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
             m_maxEffective = new Label();
             m_maxEffective.AutoSize = false;
             m_maxEffective.Location = new Point(10, 184);
+            m_maxEffective.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             m_maxEffective.Size = new Size(272, 66);
             m_maxSwitches.Controls.Add(m_maxEffective);
 
@@ -227,7 +233,8 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
             m_extremeLegacySaa = CreateSwitch(m_extremeSwitches, "Legacy SAA ports (#00FF/#01FF)", 80);
             var extremeHint = new Label();
             extremeHint.Location = new Point(10, 112);
-            extremeHint.Size = new Size(272, 68);
+            extremeHint.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            extremeHint.Size = new Size(272, 61);
             extremeHint.Text = "Legacy off: JP3 closed, #04FF/#05FF.\n" +
                 "YM clock: software-controlled #FFFC.\n" +
                 "2 x YM2203 + SAA1099 + SounDrive.";
@@ -255,6 +262,7 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
             Controls.Add(m_opl3Settings);
             var opl3Hint = new Label();
             opl3Hint.Location = new Point(10, 22);
+            opl3Hint.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             opl3Hint.Size = new Size(272, 46);
             opl3Hint.Text = "YMF262 + YAC512, #xxC4-#xxC7.\r\nNo jumpers, PCM ROM or RAM.";
             m_opl3Settings.Controls.Add(opl3Hint);
@@ -289,13 +297,19 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
         }
 
         public void Initialize(BusManager bmgr, IHostService host,
-            UlaPentEvo device)
+            IEvoAudioSlots device)
         {
             m_bmgr = bmgr;
             m_device = device;
             m_updatingSlots = true;
             try
             {
+                // Network hardware is not part of the TS-Conf audio profile.
+                if (device is ZXMAK2.Hardware.TsConf.UlaTsConf && bmgr.FindDevice<ZxNetUsbDevice>() == null)
+                    foreach (var list in new[] { m_slot1Device, m_slot2Device })
+                        for (int i = list.Items.Count - 1; i >= 0; --i)
+                            if (((SlotChoice)list.Items[i]).Value == PentEvoZxBusDevice.ZXNetUSB)
+                                list.Items.RemoveAt(i);
                 m_slot1Enabled.Checked = m_device.ZxBusSlot1Enabled;
                 SelectSlotDevice(m_slot1Device, m_device.ZxBusSlot1Device);
                 m_slot2Enabled.Checked = m_device.ZxBusSlot2Enabled;
@@ -387,7 +401,7 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
 
         public override void Apply()
         {
-            m_device = m_bmgr.FindDevice<UlaPentEvo>();
+            m_device = m_bmgr.FindDevice<IEvoAudioSlots>();
             if (m_device == null)
             {
                 RemoveBoard<NeoGsDevice>();
@@ -618,7 +632,7 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
             comboBox.Items.Add(new SlotChoice(
                 PentEvoZxBusDevice.MultiSoundMax, "ZX-MultiSound Max"));
             comboBox.Items.Add(new SlotChoice(
-                PentEvoZxBusDevice.OmniSound, "ZX OmniSound"));
+                PentEvoZxBusDevice.OmniSound, "ZX OmniSound (virtual)"));
             comboBox.Items.Add(new SlotChoice(
                 PentEvoZxBusDevice.SoundCardExtreme, "ZXM Extreme Rev.03"));
             comboBox.Items.Add(new SlotChoice(
@@ -680,6 +694,14 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
             UpdateControls();
         }
 
+        private void PlaceBoard(GroupBox box, bool installed, int gap, ref int top)
+        {
+            box.Visible = installed;
+            if (!installed) return;
+            box.Location = new Point(m_slots.Left, top);
+            top = box.Bottom + gap;
+        }
+
         private void UpdateControls()
         {
             m_slot1Device.Enabled = m_slot1Enabled.Checked;
@@ -688,31 +710,23 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
             var max = IsMultiSoundMaxBoardEnabled;
             var extreme = IsExtremeBoardEnabled;
             var opl3 = IsOpl3BoardEnabled;
-            m_opl3Settings.Visible = opl3;
-            m_extremeSwitches.Visible = extreme;
-            m_multiSoundSwitches.Visible = multiSound;
-            m_maxSwitches.Visible = max;
-            var maxTop = multiSound ? 438 : 170;
-            AutoScrollMinSize = new Size(0,
-                max ? maxTop + m_maxSwitches.Height + 8 :
-                multiSound ? 170 + m_multiSoundSwitches.Height + 8 : 0);
-            var scroll = AutoScrollPosition;
-            if (extreme)
+            // Use scaled bounds and one common scroll origin for the entire stack.
+            // Fixed offsets overlap the slot selectors when the font grows.
+            SuspendLayout();
+            try
             {
-                var extremeTop = max ? maxTop + m_maxSwitches.Height + 8 :
-                    multiSound ? 438 : 170;
-                m_extremeSwitches.Location = new Point(4 + scroll.X, extremeTop + scroll.Y);
-                AutoScrollMinSize = new Size(0, extremeTop + m_extremeSwitches.Height + 8);
+                var scroll = AutoScrollPosition;
+                var gap = Math.Max(1, (m_slots.Left - scroll.X) * 2);
+                var top = m_slots.Bottom + gap;
+                PlaceBoard(m_multiSoundSwitches, multiSound, gap, ref top);
+                PlaceBoard(m_maxSwitches, max, gap, ref top);
+                PlaceBoard(m_extremeSwitches, extreme, gap, ref top);
+                PlaceBoard(m_opl3Settings, opl3, gap, ref top);
+                AutoScrollMinSize = new Size(0, top - scroll.Y);
             }
-            var maxLocation = new Point(4 + scroll.X, maxTop + scroll.Y);
-            if (m_maxSwitches.Location != maxLocation)
-                m_maxSwitches.Location = maxLocation;
-            if (opl3)
+            finally
             {
-                var opl3Top = extreme ? m_extremeSwitches.Bottom - scroll.Y + 8 :
-                    max ? maxTop + m_maxSwitches.Height + 8 : multiSound ? 438 : 170;
-                m_opl3Settings.Location = new Point(4 + scroll.X, opl3Top + scroll.Y);
-                AutoScrollMinSize = new Size(0, opl3Top + m_opl3Settings.Height + 8);
+                ResumeLayout(true);
             }
             m_tsFmSaaCompatibility.Enabled = multiSound && m_saa.Checked;
             m_automatic.Enabled = multiSound;
@@ -746,14 +760,16 @@ namespace ZXMAK2.Host.WinForms.Views.Configuration.Devices
                     "literally. Conflicting ports are rejected on Apply.";
             }
 
+            var maxSecond = multiSound && IsSelected(
+                PentEvoZxBusDevice.MultiSound, m_slot1Enabled, m_slot1Device);
             if (!max)
                 m_maxEffective.Text = "MultiSound Max is not installed.";
+            else if (m_maxGs.Checked && !IsNeoGsBoardEnabled && !maxSecond &&
+                m_maxGsWarning.Value != null)
+                m_maxEffective.Text = m_maxGsWarning.Value;
             else if (m_maxAutomatic.Checked)
             {
-                var second = multiSound && IsSelected(
-                    PentEvoZxBusDevice.MultiSound,
-                    m_slot1Enabled, m_slot1Device);
-                m_maxEffective.Text = second
+                m_maxEffective.Text = maxSecond
                     ? "Rev.A2 owns YM/SAA/GS/SD; Max OPL3 remains active."
                     : "Effective: YM " + OnOff(m_maxYm.Checked) +
                       ", SAA " + OnOff(m_maxSaa.Checked) +

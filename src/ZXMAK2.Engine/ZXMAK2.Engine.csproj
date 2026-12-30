@@ -93,6 +93,10 @@
     <Compile Include="Interfaces\IUlaRenderer.cs" />
     <Compile Include="Interfaces\IVirtualMachine.cs" />
     <Compile Include="MachinesConfig.cs" />
+    <Compile Include="MachineProfiles.cs" />
+    <EmbeddedResource Include="..\ZXMAK2\machines.config">
+      <LogicalName>ZXMAK2.Engine.DefaultMachines.xml</LogicalName>
+    </EmbeddedResource>
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="RzxHandler.cs" />
     <Compile Include="Serializers\DiskLoadManager.cs" />

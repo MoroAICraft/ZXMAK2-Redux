@@ -31,6 +31,14 @@ namespace ZXMAK2.Hardware.Evo
         private byte buf;
         private bool card_cs;
         private readonly object cardSync = new object();
+
+        // Inspect only the current mount, in one transaction with respect to swaps.
+        internal T InspectMedia<T>(Func<HostFolderFat32Stream, SdImageSessionStream, T> inspect)
+        {
+            lock (cardSync)
+                return inspect(card == null ? null : card.HostFolderStream,
+                               card == null ? null : card.ImageSessionStream);
+        }
         private SdMediaCommand openImageCommand;
         private SdMediaCommand mountFolderCommand;
         private SdMediaCommand refreshFolderCommand;
@@ -195,6 +203,17 @@ namespace ZXMAK2.Hardware.Evo
             bmgr.AddCommandUi(ejectImageCommand);
 
             bmgr.Events.SubscribeReset(Reset);
+            if (mem is TsConf.MemoryTsConf)
+            {
+                // Both video boards share this SPI bus. Its router also works without an SD slot.
+                if (!((TsConf.MemoryTsConf)mem).UsesStandardIde) return;
+                // TS-Conf zports.v decodes both low bytes independently of DOS.
+                bmgr.Events.SubscribeWrIo(0xff, 0x57, TsWrite);
+                bmgr.Events.SubscribeRdIo(0xff, 0x57, TsRead);
+                bmgr.Events.SubscribeWrIo(0xff, 0x77, TsSelect);
+                bmgr.Events.SubscribeRdIo(0xff, 0x77, TsStatus);
+                return;
+            }
             bmgr.Events.SubscribeWrIo(0x00FF, 0x0057, WrXX57);
             bmgr.Events.SubscribeRdIo(0x00FF, 0x0057, RdXX57);
             bmgr.Events.SubscribeWrIo(0x00FF, 0x0077, WrXX77);
@@ -210,7 +229,7 @@ namespace ZXMAK2.Hardware.Evo
                     card.Close();
                 }
                 card = new SdCard();
-                card_cs = false;
+                card_cs = mem is TsConf.MemoryTsConf;
                 buf = 0xFF;
             }
             // Machine Settings builds its editable profile in a sandbox bus.
@@ -275,13 +294,65 @@ namespace ZXMAK2.Hardware.Evo
         {
             lock (cardSync)
             {
-                card_cs = false;
+                card_cs = mem is TsConf.MemoryTsConf;
                 if (card != null)
                 {
                     card.Reset();
                 }
                 buf = 0xFF;
             }
+        }
+
+        internal void TsSelect(ushort addr, byte value, ref bool handled)
+        {
+            if (handled) return;
+            handled = true;
+            lock (cardSync) card_cs = (value & 2) != 0;
+        }
+
+        private void TsStatus(ushort addr, ref byte value, ref bool handled)
+        {
+            if (handled) return;
+            handled = true;
+            value = 0;
+        }
+
+        // CPU and DMA share the SPI shift register. A read returns the
+        // preceding transfer and shifts FF. CS high disconnects the card.
+        internal byte TsShift(byte value)
+        {
+            lock (cardSync)
+            {
+                if (card_cs || card == null) return 0xff;
+                var result = card.Rd();
+                card.Wr(value);
+                return result;
+            }
+        }
+
+        internal byte TsTransfer(byte value)
+        {
+            lock (cardSync)
+            {
+                var previous = buf;
+                if (card_cs || card == null) buf = 0xff;
+                else { buf = card.Rd(); card.Wr(value); }
+                return previous;
+            }
+        }
+
+        private void TsWrite(ushort addr, byte value, ref bool handled)
+        {
+            if (handled) return;
+            handled = true;
+            TsTransfer(value);
+        }
+
+        private void TsRead(ushort addr, ref byte value, ref bool handled)
+        {
+            if (handled) return;
+            handled = true;
+            value = TsTransfer(0xff);
         }
 
         protected virtual void WrXX57(ushort addr, byte val, ref bool handled)
@@ -670,7 +741,7 @@ namespace ZXMAK2.Hardware.Evo
                     previous = card;
                     card = replacement;
                     replacement = null;
-                    card_cs = false;
+                    card_cs = mem is TsConf.MemoryTsConf;
                     buf = 0xFF;
                     configuredSourceType = SdSourceType.Image;
                     configuredSourcePath = fullPath;
@@ -706,7 +777,7 @@ namespace ZXMAK2.Hardware.Evo
                     previous = card;
                     card = replacement;
                     replacement = null;
-                    card_cs = false;
+                    card_cs = mem is TsConf.MemoryTsConf;
                     buf = 0xFF;
                     configuredSourceType = SdSourceType.HostFolder;
                     configuredSourcePath = fullPath;
@@ -762,7 +833,7 @@ namespace ZXMAK2.Hardware.Evo
                     var previous = card;
                     card = replacement;
                     replacement = null;
-                    card_cs = false;
+                    card_cs = mem is TsConf.MemoryTsConf;
                     buf = 0xFF;
                     previous.Close();
                     configuredSourcePath = card.HostFolderStream.SourceFolder;
@@ -785,7 +856,7 @@ namespace ZXMAK2.Hardware.Evo
             {
                 previous = card;
                 card = new SdCard();
-                card_cs = false;
+                card_cs = mem is TsConf.MemoryTsConf;
                 buf = 0xFF;
                 configuredSourceType = SdSourceType.Image;
                 configuredSourcePath = string.Empty;
@@ -827,7 +898,7 @@ namespace ZXMAK2.Hardware.Evo
                     if (card != null)
                         card.Close();
                     card = new SdCard();
-                    card_cs = false;
+                    card_cs = mem is TsConf.MemoryTsConf;
                     buf = 0xFF;
                 }
             }

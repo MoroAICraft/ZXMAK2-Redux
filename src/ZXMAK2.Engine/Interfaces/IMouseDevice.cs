@@ -7,4 +7,9 @@ namespace ZXMAK2.Engine.Interfaces
     {
         IMouseState MouseState { get; set; }
     }
+
+    public interface IOptionalMouseDevice : IMouseDevice
+    {
+        bool Enabled { get; }
+    }
 }

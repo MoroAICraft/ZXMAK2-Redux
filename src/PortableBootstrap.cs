@@ -10,10 +10,15 @@ internal static class PortableBootstrap
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int MessageBox(IntPtr owner, string text, string caption, uint flags);
 
-    public static void ShowError(string text)
+    public static void ShowError(Exception error)
     {
+        string text = error.Message;
+        string hint = error is FileNotFoundException || error is FileLoadException ||
+            error is BadImageFormatException || error is DllNotFoundException
+            ? "Extract the complete archive to a new folder. Keep the matching Lib folder next to ZXMAK2.exe."
+            : "Check that this copy is writable and is not already running.";
         MessageBox(IntPtr.Zero, "ZXMAK2 could not start.\n\n" + text +
-            "\n\nCheck that this copy is writable and is not already running.", "ZXMAK2 portable startup", 0x10);
+            "\n\n" + hint, "ZXMAK2 portable startup", 0x10);
     }
 
     public static void Initialize()

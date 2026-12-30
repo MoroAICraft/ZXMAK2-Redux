@@ -30,6 +30,13 @@ namespace ZXMAK2.Engine.Interfaces
         void BeginFrameTiming(long masterTact);
     }
 
+    // Optional single lookup for the instruction loop. A negative result
+    // requests EndFrame/BeginFrame and a fresh position in the new raster.
+    public interface IUlaCurrentFrame : IUlaFrameTiming
+    {
+        int GetCurrentFrameOffset(long masterTact);
+    }
+
 	public interface IUlaDevice
 	{
         IFrameVideo VideoData { get; }

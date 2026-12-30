@@ -18,6 +18,31 @@ namespace ZXMAK2.Host.WinForms.Services
     /// </summary>
     public sealed class AudioDiagnosticReport
     {
+        // The launcher carries the release file version. Assembly binding
+        // versions are fixed and are not release identifiers.
+        internal static string DiagnosticTitle
+        {
+            get
+            {
+                const string label = "ZXMAK2-Redux";
+                const string suffix = " - Audio diagnostics";
+                try
+                {
+                    var entry = System.Reflection.Assembly.GetEntryAssembly();
+                    string path = entry != null && entry.GetName().Name == "ZXMAK2"
+                        ? entry.Location : Path.Combine(PortablePaths.Root, "ZXMAK2.exe");
+                    Version version;
+                    if (File.Exists(path) && Version.TryParse(FileVersionInfo.GetVersionInfo(path).FileVersion, out version))
+                        return label + " " + version + suffix;
+                }
+                catch (Exception)
+                {
+                    // The report remains usable if the version resource is unavailable.
+                }
+                return label + suffix;
+            }
+        }
+
         private sealed class Sample
         {
             public DiagnosticSnapshot Snapshot;
@@ -242,9 +267,7 @@ namespace ZXMAK2.Host.WinForms.Services
         private string BuildSummary()
         {
             var text = new StringBuilder();
-            text.AppendLine("ZXMAK2-Redux v106 Exact Audio TEST");
-            text.AppendLine("Accepted foundation: 0.99 / c453f270b30a777f49c48638a254c8f9fd522d38");
-            text.AppendLine("Parent: v105 TEST; source SHA256 E506851E42F7EABE5AB075E157E0F770B2A61BA3D588DDFDE4AE0BDBADC6EA13");
+            text.AppendLine(DiagnosticTitle);
             text.AppendLine("UTC start: " + _startedUtc.ToString("u", CultureInfo.InvariantCulture));
             text.AppendLine("Stop: " + _stopReason);
             text.AppendLine("Measured seconds: " + Number(_elapsed));
@@ -333,6 +356,10 @@ namespace ZXMAK2.Host.WinForms.Services
             text.AppendLine("GuestFrameTicks is the emulated machine frame length in master tacts, not Stopwatch ticks. SyncSource: Sound=0, Video=1, Time=2, None=3.");
             text.AppendLine("Underruns during pause/menus or start/stop may be expected; notification events may coalesce. Neither count alone proves the reported music defect.");
             text.AppendLine("PcmPublishGap is the producer interval after enqueue, before Sound wait. It includes pause/menus; the first publication has no interval. It is NOT physical output latency or a GC-pause measurement.");
+            text.AppendLine("VideoPresents counts completed D3D presents including repeats. VideoNewImages counts completions with a new source image. Neither measures physical scanout.");
+            text.AppendLine("VideoRefreshHz is the nominal monitor rate. Compare VideoPresents per elapsed second and VideoPresentGapMicroseconds with it. Pauses and hidden windows affect the counters.");
+            text.AppendLine("VideoQueueDrops counts omitted input or replaced pending frames under pressure. Explicit refreshes and Video fallback clear the queue separately.");
+            text.AppendLine("VideoSyncTimeouts starts temporary timer pacing in Video sync mode only. VideoFallbackFrames counts frames paced this way.");
             text.AppendLine("Timers may run late under system load. Rates use measured intervals, not an assumed second.");
             text.AppendLine("No waveform, track name, media, ROM, file paths, username, computer name or existing logs included.");
             text.AppendLine("No automatic upload. Forced termination or power loss can interrupt report saving.");

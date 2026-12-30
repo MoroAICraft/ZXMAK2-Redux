@@ -25,5 +25,6 @@ namespace ZXMAK2.Engine.Interfaces
         Unavailable,
         Empty,
         Mounted,
+        GuestControlled,
     }
 }

@@ -92,8 +92,8 @@ namespace ZXMAK2.Host.Services
 
         public IMediaRecorder MediaRecorder 
         {
-            get { return m_mediaRecorder; }
-            set { m_mediaRecorder = value; }
+            get { return System.Threading.Interlocked.CompareExchange(ref m_mediaRecorder, null, null); }
+            set { System.Threading.Interlocked.Exchange(ref m_mediaRecorder, value); }
         }
 
 
@@ -131,6 +131,10 @@ namespace ZXMAK2.Host.Services
                 diagnostic.Observe(DiagnosticGauge.SyncSource, (int)SyncSource);
                 diagnostic.Observe(DiagnosticGauge.SampleRate, SampleRate);
             }
+            var standardInfo = infoFrame as FrameInfo;
+            if (standardInfo != null)
+                standardInfo.SoundSynchronized = !infoFrame.IsRefresh && SyncSource == SyncSource.Sound &&
+                    sound != null && sound.IsSyncSupported;
             if (infoFrame.IsRefresh)
             {
                 if (diagnostic != null) diagnostic.Add(DiagnosticMetric.FrameRefreshes);
@@ -141,6 +145,10 @@ namespace ZXMAK2.Host.Services
                 }
                 return;
             }
+            // A single, original guest frame and its cached mix, before any
+            // presentation, host audio conversion or device recovery.
+            var recorder = MediaRecorder;
+            if (recorder != null) recorder.PushFrame(infoFrame, videoFrame, soundFrame);
             // A failed host audio device must neither stall the VM on a dead
             // consumer nor run it at unlimited speed. Preserve the selected
             // sync source so sound pacing returns automatically on recovery.
@@ -165,13 +173,6 @@ namespace ZXMAK2.Host.Services
                 sound.PushFrame(infoFrame, soundFrame);
                 if (diagnostic != null)
                     diagnostic.Add(DiagnosticMetric.SoundPushTicks, Stopwatch.GetTimestamp() - started);
-            }
-            var mediaRecorder = MediaRecorder;
-            if (mediaRecorder != null && 
-                videoFrame != null && 
-                soundFrame != null)
-            {
-                mediaRecorder.PushFrame(infoFrame, videoFrame, soundFrame);
             }
         }
 

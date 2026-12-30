@@ -878,6 +878,20 @@ namespace ZXMAK2.Hardware.Circuits.SecureDigital
             return cluster == allocation.EndCluster ? EndOfChain : cluster + 1;
         }
 
+        // Use the mounted snapshot, never the current host tree. A rebuild may
+        // assign an old cluster to a different directory (all cards share a serial).
+        public string SnapshotDirectory(uint cluster)
+        {
+            if (HasChanges) return null;
+            var allocation = FindAllocation(cluster);
+            if (allocation == null || allocation.StartCluster != cluster || !allocation.Node.IsDirectory)
+                return null;
+            var parts = new Stack<string>();
+            for (var node = allocation.Node; node.Parent != null; node = node.Parent)
+                parts.Push(node.Name);
+            return "/" + string.Join("/", parts);
+        }
+
         private Allocation FindAllocation(uint cluster)
         {
             var low = 0;

@@ -23,7 +23,7 @@ namespace ZXMAK2.Host.WinForms.Views
         {
             _report = report;
             _metadata = metadata;
-            Text = "ZXMAK2-Redux v106 Exact Audio TEST";
+            Text = AudioDiagnosticReport.DiagnosticTitle;
             AutoScaleMode = AutoScaleMode.Dpi;
             ClientSize = new Size(550, 225);
             MinimumSize = new Size(560, 260);

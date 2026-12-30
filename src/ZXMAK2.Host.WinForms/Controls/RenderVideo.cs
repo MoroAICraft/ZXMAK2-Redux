@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
+using System.Diagnostics;
+using ZXMAK2.Host.Services;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -23,6 +25,12 @@ namespace ZXMAK2.Host.WinForms.Controls
         private readonly FrameResampler _frameResampler = new FrameResampler(50);
         private readonly AutoResetEvent _frameEvent = new AutoResetEvent(false);
         private readonly AutoResetEvent _cancelEvent = new AutoResetEvent(false);
+        private readonly WaitHandle[] _videoWait;
+        private volatile int _presentRate;
+        private volatile int _timelyScans;
+        private long _lastPresent;
+        private long _fallbackDue;
+        private long _nextVideoTick;
         private Bitmap _slowSurface;
         private Rectangle _slowActiveArea;
         private float _slowFrameRatio = 1F;
@@ -48,6 +56,7 @@ namespace ZXMAK2.Host.WinForms.Controls
 
             _allocator.PresentCompleted += AllocatorPresenter_OnPresentCompleted;
 
+            _videoWait = new WaitHandle[] { _cancelEvent, _frameEvent };
             IsSyncSupported = true;
             VideoFilter = VideoFilter.None;
             ScaleMode = ScaleMode.FixedPixelSize;
@@ -60,6 +69,11 @@ namespace ZXMAK2.Host.WinForms.Controls
                 _allocator.Dispose();
                 _frameEvent.Dispose();
                 _cancelEvent.Dispose();
+                lock (_slowRenderSync)
+                {
+                    if (_slowSurface != null) _slowSurface.Dispose();
+                    _slowSurface = null;
+                }
             }
             base.Dispose(disposing);
         }
@@ -74,6 +88,22 @@ namespace ZXMAK2.Host.WinForms.Controls
         {
             get { return _videoLayer.MimicTv; }
             set { _videoLayer.MimicTv = value; }
+        }
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public bool PixelScaling
+        {
+            get { return _videoLayer.PixelScalingEnabled; }
+            set { _videoLayer.PixelScalingEnabled = value; Invalidate(); }
+        }
+
+        internal string ScalingStatus
+        {
+            get
+            {
+                if (!PixelScaling) return "Off";
+                return _allocator.IsRendering ? _videoLayer.ScalingStatus : "Lite - GDI";
+            }
         }
 
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -170,21 +200,8 @@ namespace ZXMAK2.Host.WinForms.Controls
             {
                 throw new ArgumentNullException("frame");
             }
-            if (_frameResampler.SourceRate > 0 && IsSynchronized && !info.IsRefresh)
-            {
-                do
-                {
-                    var waitEvents = new[] 
-                    { 
-                        _frameEvent, 
-                        _cancelEvent 
-                    };
-                    if (WaitHandle.WaitAny(waitEvents) != 0)
-                    {
-                        return;
-                    }
-                } while (!_frameResampler.Next());
-            }
+            if (!IsSynchronized) _fallbackDue = _nextVideoTick = 0;
+            else if (!info.IsRefresh && !WaitForVideo()) return;
             _osdLayer.FrameStartTact = info.StartTact;
             _osdLayer.SampleRate = info.SampleRate;
             var diagnosticInfo = info as IFrameDiagnosticInfo;
@@ -196,7 +213,10 @@ namespace ZXMAK2.Host.WinForms.Controls
             FrameSize = new Size(
                 frame.Size.Width,
                 (int)(frame.Size.Height * frame.Ratio + 0.5F));
-            _videoLayer.Update(frame);
+            var standard = info as ZXMAK2.Host.Entities.FrameInfo;
+            // Do not replay old images after a pause or display outage.
+            if (info.IsRefresh || _fallbackDue != 0) _videoLayer.Refresh(frame);
+            else _videoLayer.UpdateClocked(frame, standard != null && standard.SoundSynchronized);
             _iconLayer.Update(info.Icons);
             
             // slow GDI rendering...
@@ -264,21 +284,30 @@ namespace ZXMAK2.Host.WinForms.Controls
             {
                 if (_slowSurface != null)
                 {
-                    g.InterpolationMode = AntiAlias ? System.Drawing.Drawing2D.InterpolationMode.Bilinear : System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
                     
                     var sourceRect = NoBorder ? _slowActiveArea : new Rectangle(Point.Empty, _slowSurface.Size);
                     var sourceSize = new SizeF(sourceRect.Width, sourceRect.Height * _slowFrameRatio);
-                    var drawRect = Rectangle.Round(ScaleHelper.GetDestinationRect(ScaleMode, rect.Size, sourceSize));
+                    var drawRect = Rectangle.Round(ScaleHelper.GetVideoRect(ScaleMode, rect.Size, sourceSize, PixelScaling));
                     drawRect = new Rectangle(
                         drawRect.Left + rect.Left, 
                         drawRect.Top + rect.Top, 
                         drawRect.Width, 
                         drawRect.Height);
+                    bool linear = AntiAlias;
+                    if (PixelScaling)
+                    {
+                        linear = Mdx.Renderers.PixelScaling.Variant(sourceRect.Width, sourceRect.Height, drawRect) >= 0;
+                        g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                    }
+                    g.InterpolationMode = linear ? System.Drawing.Drawing2D.InterpolationMode.Bilinear :
+                        System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
                     g.DrawImage(_slowSurface, drawRect, sourceRect, GraphicsUnit.Pixel);
                     
-                    var region = new Region(rect);
-                    region.Exclude(drawRect);
-                    g.FillRegion(Brushes.Black, region);
+                    using (var region = new Region(rect))
+                    {
+                        region.Exclude(drawRect);
+                        g.FillRegion(Brushes.Black, region);
+                    }
                 }
             }
         }
@@ -316,7 +345,7 @@ namespace ZXMAK2.Host.WinForms.Controls
                     width, 
                     textHeight);
                 e.Graphics.FillRectangle(Brushes.Black, fillRect);
-                e.Graphics.DrawImage(SystemIcons.Warning.ToBitmap(), new Point(padding, padding));
+                e.Graphics.DrawIconUnstretched(SystemIcons.Warning, new Rectangle(padding, padding, iconWidth, iconHeight));
                 e.Graphics.DrawString(
                     text,
                     font,
@@ -324,14 +353,80 @@ namespace ZXMAK2.Host.WinForms.Controls
                     textRect);
             }
             var spaceRect = new Rectangle(new Point(0, textHeight), new Size(ClientSize.Width, ClientSize.Height-textHeight));
-            RenderGdi(e.Graphics, spaceRect);
+            if (spaceRect.Width > 0 && spaceRect.Height > 0) RenderGdi(e.Graphics, spaceRect);
+        }
+
+        private static int MillisecondsUntil(long deadline)
+        {
+            long ticks = deadline - Stopwatch.GetTimestamp();
+            return ticks <= 0 ? 0 : (int)((ticks * 1000 + Stopwatch.Frequency - 1) / Stopwatch.Frequency);
+        }
+
+        // Video sync only. A minimized window or a lost D3D device can stop
+        // Present callbacks completely. Never wait indefinitely for a scan.
+        private bool WaitForVideo()
+        {
+            long period = Stopwatch.Frequency / 50;
+            var diagnostic = AudioDiagnostics.Current;
+            if (_fallbackDue != 0 && _timelyScans < 3)
+            {
+                if (_cancelEvent.WaitOne(MillisecondsUntil(_fallbackDue))) return false;
+                long now = Stopwatch.GetTimestamp();
+                // Account for guest work, but never replay a long pause.
+                _fallbackDue = (now - _fallbackDue >= period ? now : _fallbackDue) + period;
+            }
+            else
+            {
+                _fallbackDue = 0;
+                long deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 20;
+                do
+                {
+                    // Cancellation wins even if a stale presentation is pending.
+                    int result = WaitHandle.WaitAny(_videoWait, MillisecondsUntil(deadline));
+                    if (result == 0) return false;
+                    if (result == WaitHandle.WaitTimeout) break;
+                    int rate = _presentRate;
+                    if (rate > 0)
+                    {
+                        // Only the consumer of the event touches resampler state.
+                        _frameResampler.SourceRate = rate;
+                        if (!_frameResampler.Next()) continue;
+                        // Present may run faster than the advertised refresh
+                        // rate. Keep a one-frame jitter allowance, with no
+                        // credit accumulated while paused or off screen.
+                        long now = Stopwatch.GetTimestamp();
+                        if (_nextVideoTick - now > period) continue;
+                        if (now - _nextVideoTick >= period) _nextVideoTick = now;
+                        _nextVideoTick += period;
+                        return true;
+                    }
+                } while (Stopwatch.GetTimestamp() < deadline);
+
+                _timelyScans = 0;
+                _nextVideoTick = 0;
+                _fallbackDue = Stopwatch.GetTimestamp() + period;
+                if (diagnostic != null) diagnostic.Add(DiagnosticMetric.VideoSyncTimeouts);
+            }
+            if (diagnostic != null) diagnostic.Add(DiagnosticMetric.VideoFallbackFrames);
+            return true;
         }
 
         private void AllocatorPresenter_OnPresentCompleted(object sender, EventArgs e)
         {
             _osdLayer.UpdatePresent();
+            bool changed = _videoLayer.CompletePresent();
+            int hz = _allocator.RefreshRate;
+            long now = Stopwatch.GetTimestamp();
+            long gap = now - _lastPresent;
+            if (_lastPresent == 0 || hz != _presentRate || hz <= 0 || gap > Stopwatch.Frequency * 3 / (2L * hz))
+                _timelyScans = 0;
+            else if (_timelyScans < 3)
+                ++_timelyScans;
+            _presentRate = hz;
             _frameEvent.Set();
-            _frameResampler.SourceRate = _allocator.RefreshRate;
+            var diagnostic = AudioDiagnostics.Current;
+            if (diagnostic != null) diagnostic.RecordPresentation(now, hz, changed);
+            _lastPresent = now;
         }
     }
 }

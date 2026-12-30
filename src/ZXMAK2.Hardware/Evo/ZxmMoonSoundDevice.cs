@@ -36,8 +36,9 @@ namespace ZXMAK2.Hardware.Evo
         private bool m_rendering;
         private string m_loadedRomPath = string.Empty;
         private string m_flashPath = string.Empty;
+        private string m_flashDirectory;
         private bool m_pcmRemapped;
-        private MemoryPentEvo m_hostMemory;
+        private MemoryBase m_hostMemory;
         // Rev.01 JP1 "PentEvo" grounds C_PEVO. Rev.C ZXBUS B20 is
         // unconnected; board R5 pulls C_IODOS high. Keep the pin-level
         // ENDOS gate, rather than confusing it with the internal DOS latch.
@@ -76,7 +77,8 @@ namespace ZXMAK2.Hardware.Evo
         public override void BusInit(IBusManager bmgr)
         {
             base.BusInit(bmgr);
-            m_hostMemory = bmgr.FindDevice<MemoryPentEvo>();
+            m_hostMemory = bmgr.FindDevice<MemoryBase>();
+            m_flashDirectory = bmgr.IsSandbox ? null : bmgr.GetSatelliteFileName("flash");
             InitializeCore();
             bmgr.Events.SubscribeWrIo(0x00FE, 0x007E, WriteWavePort);
             bmgr.Events.SubscribeRdIo(0x00FE, 0x007E, ReadWavePort);
@@ -227,27 +229,15 @@ namespace ZXMAK2.Hardware.Evo
             ResetResampler();
         }
 
-        private static string GetFlashPath(byte[] rom)
+        private string GetFlashPath(byte[] rom)
         {
+            if (string.IsNullOrEmpty(m_flashDirectory)) return string.Empty;
             // Keep Yamaha ROM untouched; identity survives moving/renaming the install.
             using (var hash = SHA256.Create())
             {
                 var sourceId = BitConverter.ToString(hash.ComputeHash(rom)).Replace("-", "");
-                var target = Path.Combine(PortablePaths.DataDirectory("State\\MoonSound"), sourceId + ".bin");
-                if (!File.Exists(target))
-                {
-                    var installId = BitConverter.ToString(hash.ComputeHash(
-                        System.Text.Encoding.UTF8.GetBytes(PortablePaths.Root.ToUpperInvariant())))
-                        .Replace("-", "").Substring(0, 16);
-                    var legacy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                        "ZXMAK2", "MoonSoundFlash", installId + "-" + sourceId + ".bin");
-                    if (File.Exists(legacy) && new FileInfo(legacy).Length == RomSize)
-                    {
-                        PortablePaths.WriteAtomic(target, output =>
-                        { using (var input = File.OpenRead(legacy)) input.CopyTo(output); });
-                        Logger.Info("Imported matching legacy MoonSound flash; original retained: {0}", legacy);
-                    }
-                }
+                var target = Path.Combine(m_flashDirectory, "MoonSound", sourceId + ".bin");
+                PortablePaths.RequireInternal(target);
                 return target;
             }
         }
@@ -256,17 +246,11 @@ namespace ZXMAK2.Hardware.Evo
         {
             if (string.IsNullOrEmpty(m_flashPath) || !NativeMethods.FlashDirty(m_core))
                 return;
-            string pending = m_flashPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 var data = new byte[RomSize];
                 NativeMethods.CopyFlash(m_core, data, (uint)data.Length);
-                Directory.CreateDirectory(Path.GetDirectoryName(m_flashPath));
-                File.WriteAllBytes(pending, data);
-                if (File.Exists(m_flashPath))
-                    File.Replace(pending, m_flashPath, m_flashPath + ".bak");
-                else
-                    File.Move(pending, m_flashPath);
+                PortablePaths.WriteAtomic(m_flashPath, stream => stream.Write(data, 0, data.Length));
             }
             catch (Exception ex)
             {
@@ -371,6 +355,8 @@ namespace ZXMAK2.Hardware.Evo
         /// </summary>
         private bool AreExpansionPortsAvailable(ushort address)
         {
+            var ts = m_hostMemory as TsConf.MemoryTsConf;
+            if (ts != null && ts.ReservedAudioPort(address)) return false;
             return IoDosInputHigh && (m_hostMemory == null ||
                 PentEvoJumperClosed || m_hostMemory.GetZxBusDosN(address));
         }
@@ -392,11 +378,8 @@ namespace ZXMAK2.Hardware.Evo
 
             if (m_core == IntPtr.Zero)
             {
-                while (m_renderSample < target)
-                {
-                    WritePcmSample(m_renderSample, 0, 0);
-                    m_renderSample++;
-                }
+                WriteStereoPcm(m_renderSample, null, count, 0);
+                m_renderSample = target;
                 return;
             }
 
@@ -406,13 +389,9 @@ namespace ZXMAK2.Hardware.Evo
                 return;
             }
             NativeMethods.Generate(m_core, m_nativeBuffer, (uint)count);
-            for (int index = 0; index < count; ++index)
-            {
-                WritePcmSample(m_renderSample,
-                    m_nativeBuffer[index * 2],
-                    m_nativeBuffer[index * 2 + 1]);
-                m_renderSample++;
-            }
+            // MoonSound applies its volume to the completed frame.
+            WriteStereoPcm(m_renderSample, m_nativeBuffer, count, 100);
+            m_renderSample = target;
         }
 
         private void RenderResampled(int count)

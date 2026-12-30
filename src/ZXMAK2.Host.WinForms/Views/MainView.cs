@@ -66,6 +66,7 @@ namespace ZXMAK2.Host.WinForms.Views
         private ISuccessCommand _ejectHddCommand;
         private readonly ISuccessCommand[] _openFddCommands = new ISuccessCommand[4];
         private readonly ISuccessCommand[] _ejectFddCommands = new ISuccessCommand[4];
+        private readonly ToolStripMenuItem[] _loadFddMenuItems = new ToolStripMenuItem[4];
         private readonly ToolStripMenuItem[] _ejectFddMenuItems =
             new ToolStripMenuItem[4];
         private readonly MediaState?[] _fddMountedStates = new MediaState?[4];
@@ -125,7 +126,18 @@ namespace ZXMAK2.Host.WinForms.Views
             _keyboardMessages.TrackStrip(mnuStrip);
             _keyboardMessages.TrackStrip(tbrStrip);
             InitializeEvoDisplayMenu();
+            InitializePixelScaling();
+            InitializeRecording();
             InitializeMediaToolbar();
+            var setup = new ToolStripMenuItem("Reset to TS-BIOS Setup") {
+                Name = "menuVmTsSetup", ShortcutKeyDisplayString = "Shift+F12", Visible = false
+            };
+            menuVm.DropDownItems.Insert(menuVm.DropDownItems.IndexOf(menuVmWarmReset) + 1, setup);
+            menuVm.DropDownOpening += delegate {
+                var model = DataContext as IMainViewModel;
+                setup.Visible = model != null && model.HasBiosSetup;
+            };
+            setup.Click += delegate { TryOpenBiosSetup(); };
             TrackHostMenu(menuFile);
             TrackHostMenu(menuView);
             TrackHostMenu(menuVm);
@@ -157,6 +169,7 @@ namespace ZXMAK2.Host.WinForms.Views
         {
             var model = DataContext as ZXMAK2.Host.Presentation.MainViewModel;
             var result = model == null ? new Dictionary<string, string>() : model.GetAudioDiagnosticMetadata();
+            result["Video.PixelScaling"] = renderVideo.ScalingStatus;
             if (_host != null)
             {
                 result["Host.Type"] = _host.GetType().FullName;
@@ -165,6 +178,33 @@ namespace ZXMAK2.Host.WinForms.Views
                 result["Host.MediaRecorderActive"] = (_host.MediaRecorder != null).ToString();
             }
             return result;
+        }
+
+        private void InitializePixelScaling()
+        {
+            // The singleton also owns window size and the legacy Antialias
+            // preference. Keep both choices independent in interface.xml.
+            var settings = _resolver == null ? null : _resolver.TryResolve<ISettingService>() as SettingService;
+            var option = new ToolStripMenuItem("Pixel-aware scaling")
+            {
+                Name = "menuViewPixelScaling",
+                CheckOnClick = true,
+                Checked = settings != null && settings.RenderPixelScaling
+            };
+            renderVideo.PixelScaling = option.Checked;
+            option.CheckedChanged += delegate
+            {
+                renderVideo.PixelScaling = option.Checked;
+                if (settings != null) settings.RenderPixelScaling = option.Checked;
+            };
+            menuView.DropDownItems.Insert(menuView.DropDownItems.IndexOf(menuViewSmoothing), option);
+            menuView.DropDownOpening += delegate
+            {
+                option.Text = option.Checked
+                    ? "Pixel-aware scaling (" + renderVideo.ScalingStatus + ")"
+                    : "Pixel-aware scaling";
+                menuViewSmoothing.Visible = !option.Checked;
+            };
         }
 
         private void InitializeEvoDisplayMenu()
@@ -248,7 +288,8 @@ namespace ZXMAK2.Host.WinForms.Views
             BindCommand(_tapeQuickLoadMenuItem, "CommandTapeQuickLoad");
             BindCommand(_tapeAutoPlayMenuItem, "CommandTapeAutoPlay");
             BindCommand(_tapePlayerMenuItem, "CommandTapeOpenPlayer");
-            BindCommand(
+            // Keep the CD-specific caption when sharing the Machine Settings command.
+            BindCommandLight(
                 _opticalSettingsMenuItem,
                 "CommandVmSettings",
                 "IDE PentEvo");
@@ -674,6 +715,7 @@ namespace ZXMAK2.Host.WinForms.Views
                 button.DropDownItems.Clear();
                 button.Enabled = false;
             }
+            Array.Clear(_loadFddMenuItems, 0, _loadFddMenuItems.Length);
             Array.Clear(_ejectFddMenuItems, 0, _ejectFddMenuItems.Length);
             Array.Clear(_fddMountedStates, 0, _fddMountedStates.Length);
             Array.Clear(_ejectSdMenuItems, 0, _ejectSdMenuItems.Length);
@@ -736,7 +778,7 @@ namespace ZXMAK2.Host.WinForms.Views
             AddMediaMenuItem(MediaStatusKind.HardDisk, "Eject HDD", _ejectHddCommand, true);
             for (var drive = 0; drive < 4; drive++)
             {
-                AddMediaMenuItem(
+                _loadFddMenuItems[drive] = AddMediaMenuItem(
                     MediaStatusKind.Floppy,
                     string.Format("Load {0}:", (char)('A' + drive)),
                     _openFddCommands[drive],
@@ -882,7 +924,6 @@ namespace ZXMAK2.Host.WinForms.Views
                 renderVideo.InitWnd();
                 _host = CreateHost();
                 OnViewOpened();
-                //_host.MediaRecorder = new ZXMAK2.Host.Media.MediaRecorder("C:\\test.mp4", 320*2, 256*2, _host.SampleRate);
             }
             catch (Exception ex)
             {
@@ -945,6 +986,7 @@ namespace ZXMAK2.Host.WinForms.Views
             Application.Idle -= OpenQueuedFile;
             _audioDiagnostics.Stop();
             _audioDiagnostics.WaitForSave(1000);
+            CloseRecording();
             base.OnFormClosed(e);
             try
             {
@@ -1011,6 +1053,8 @@ namespace ZXMAK2.Host.WinForms.Views
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            if (keyData == (Keys.Control | Keys.F9) && (msg.LParam.ToInt64() & 0x40000000L) != 0)
+                return true; // do not stop the recording on key auto-repeat
             // Also cover direct WinForms preprocessing, before MenuStrip sees
             // F10. Guest input is supplied independently by physical polling.
             if ((keyData & Keys.KeyCode) == Keys.F10)
@@ -1039,8 +1083,18 @@ namespace ZXMAK2.Host.WinForms.Views
             }
         }
 
+        private bool TryOpenBiosSetup()
+        {
+            var model = DataContext as IMainViewModel;
+            if (model == null || !model.HasBiosSetup) return false;
+            model.OpenBiosSetup();
+            RefreshMediaToolbarStates();
+            return true;
+        }
+
         private bool TryExecuteHostShortcut(Keys keyData)
         {
+            if (keyData == (Keys.Shift | Keys.F12) && TryOpenBiosSetup()) return true;
             return _keyboardRouter.ExecuteShortcut(keyData,
                 (NativeMethods.GetKeyState(0xA5) & 0x8000) != 0);
         }
@@ -1417,7 +1471,8 @@ namespace ZXMAK2.Host.WinForms.Views
 
         private void renderVideo_DoubleClick(object sender, EventArgs e)
         {
-            if (!renderVideo.Focused)
+            var model = DataContext as IMainViewModel;
+            if (!renderVideo.Focused || model == null || !model.CanCaptureMouse || _host == null)
             {
                 return;
             }
@@ -1713,12 +1768,25 @@ namespace ZXMAK2.Host.WinForms.Views
 
         private void UpdateFloppyMenuIndicators(IMainViewModel viewModel)
         {
-            UpdateMediaMenuIndicators(
-                _ejectFddMenuItems,
-                _fddMountedStates,
-                index => viewModel == null
-                    ? MediaState.Unavailable
-                    : viewModel.GetMediaState(MediaStatusKind.Floppy, index));
+            for (int i = 0; i < _fddMountedStates.Length; i++)
+            {
+                var load = _loadFddMenuItems[i];
+                var eject = _ejectFddMenuItems[i];
+                if (load == null || eject == null) continue;
+                var state = viewModel == null ? MediaState.Unavailable :
+                    viewModel.GetMediaState(MediaStatusKind.Floppy, i);
+                var previous = _fddMountedStates[i];
+                if (previous == state) continue;
+                _fddMountedStates[i] = state;
+                ReplaceMenuIndicator(eject, state);
+                bool guest = state == MediaState.GuestControlled;
+                if (!guest && previous != MediaState.GuestControlled) continue;
+                string suffix = guest ? " (VDOS)" : string.Empty;
+                load.Text = "Load " + (char)('A' + i) + ":" + suffix;
+                eject.Text = "Eject " + (char)('A' + i) + ":" + suffix;
+                load.Enabled = !guest && _openFddCommands[i] != null && _openFddCommands[i].CanExecute(this);
+                eject.Enabled = !guest && _ejectFddCommands[i] != null && _ejectFddCommands[i].CanExecute(this);
+            }
         }
 
         private static void UpdateMediaMenuIndicators(
@@ -1782,9 +1850,10 @@ namespace ZXMAK2.Host.WinForms.Views
 
         private void RequestCmosReset()
         {
+            var machine = DataContext as IMainViewModel;
             var query = _resolver.TryResolve<IUserQuery>();
             if (query == null || query.Show(
-                    "Reset CMOS? Machine settings will be returned to their initial state.",
+                    "Reset CMOS for " + (machine == null ? "the current machine" : machine.ActiveMachineName) + "?",
                     "Reset CMOS",
                     DlgButtonSet.YesNo,
                     DlgIcon.Warning) != DlgResult.Yes)
@@ -1792,14 +1861,18 @@ namespace ZXMAK2.Host.WinForms.Views
                 return;
             }
             var viewModel = DataContext as IMainViewModel;
-            if (viewModel != null && viewModel.ResetCmosState())
+            try
             {
-                RefreshMediaToolbarStates();
+                if (viewModel != null && viewModel.ResetCmosState())
+                    RefreshMediaToolbarStates();
+                else
+                    _resolver.Resolve<IUserMessage>().Warning(
+                        "The current machine has no resettable CMOS state.");
             }
-            else
+            catch (Exception ex)
             {
-                _resolver.Resolve<IUserMessage>().Warning(
-                    "The current machine has no resettable CMOS state.");
+                Logger.Error(ex);
+                _resolver.Resolve<IUserMessage>().Error("Cannot reset CMOS!\n\n{0}", ex.Message);
             }
         }
 
@@ -1815,9 +1888,11 @@ namespace ZXMAK2.Host.WinForms.Views
 
         private void RequestFactoryReset()
         {
+            var machine = DataContext as IMainViewModel;
             var query = _resolver.TryResolve<IUserQuery>();
             if (query == null || query.Show(
-                    "Perform full reset? ZXMAK2 will be returned to its initial state.",
+                    "Restore factory settings for " + (machine == null ? "the current machine" : machine.ActiveMachineName) +
+                    "?\nThis resets the selected machine profile. Disk images and folders are kept.",
                     "Full reset",
                     DlgButtonSet.YesNo,
                     DlgIcon.Warning) != DlgResult.Yes)
@@ -1959,6 +2034,7 @@ namespace ZXMAK2.Host.WinForms.Views
 
         private void QuickBootStateTimer_OnTick(object sender, EventArgs e)
         {
+            UpdateRecordingState();
             UpdateQuickBootAvailability();
             UpdateMediaToolbarStates();
         }

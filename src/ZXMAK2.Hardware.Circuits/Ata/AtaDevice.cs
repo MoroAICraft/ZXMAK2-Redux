@@ -36,12 +36,16 @@ namespace ZXMAK2.Hardware.Circuits.Ata
         private byte atapiSenseAsc;
         private byte atapiSenseAscq;
 
+        public CdAudio Audio { get; private set; }
+        public bool OpticalMediaReady { get { return atapi_p.IsMediaReady; } }
+
         public bool LedIo;
         public bool LogIo;
 
         /// <param name="id">0x00 - master, 0x10 - slave</param>
         public AtaDevice(byte id)
         {
+            Audio = new CdAudio(atapi_p);
             device_id = id;
             reset(RESET_TYPE.RESET_HARD);
             configure(_deviceInfo);
@@ -51,6 +55,7 @@ namespace ZXMAK2.Hardware.Circuits.Ata
         {
             if (!atapi && ata_p.IsLoaded()) _deviceInfo.UseSavedImage(ata_p.ImagePath);
             ata_p.Dispose();
+            Audio.Reset();
             atapi_p.Dispose();
         }
 
@@ -83,7 +88,9 @@ namespace ZXMAK2.Hardware.Circuits.Ata
         private void configure(AtaDeviceInfo cfg)
         {
             ata_p.Close();
+            Audio.Reset();
             atapi_p.Close();
+            atapiSenseKey = atapiSenseAsc = atapiSenseAscq = 0;
             atapi = false;
             c = cfg.Cylinders;
             h = cfg.Heads;
@@ -465,6 +472,11 @@ namespace ZXMAK2.Hardware.Circuits.Ata
 
         public void reset(RESET_TYPE mode)
         {
+            Audio.Reset();
+            atapi_p.Locked = false;
+            atapiSenseKey = atapiSenseAsc = atapiSenseAscq = 0;
+            atapiResponse = null;
+            atapiReadBlocks = 0;
             reg.control = 0; // clear SRST
             intrq = false;
 
@@ -480,15 +492,6 @@ namespace ZXMAK2.Hardware.Circuits.Ata
                 // LBA mode
                 long tmp = regs[3] | (regs[4] << 8) | (regs[5] << 16) | (regs[6] << 24);
                 pos = (uint)(tmp & 0x0FFFFFFF);
-                if (pos >= lba)
-                {
-                    //          printf("seek error: lba %d:%d\n", lba, pos);
-                    reg.status = HD_STATUS.STATUS_DRDY | HD_STATUS.STATUS_DF | HD_STATUS.STATUS_ERR;
-                    reg.err = HD_ERROR.ERR_IDNF | HD_ERROR.ERR_ABRT;
-                    intrq = true;
-                    return false;
-                }
-                //      printf("lba %d:%d\n", lba, pos);
             }
             else
             {
@@ -509,7 +512,9 @@ namespace ZXMAK2.Hardware.Circuits.Ata
             {
                 Logger.Info("ATA{0:X2}: IDE HDD SEEK lba={1} [fileOffset=#{2:X8}]", Id, pos, ((long)pos) << 9);
             }
-            if (!ata_p.Seek(pos))
+            // The final cylinder may be partial. Check the actual image
+            // capacity for CHS as well as LBA, before touching the stream.
+            if (pos >= lba || !ata_p.Seek(pos))
             {
                 reg.status = HD_STATUS.STATUS_DRDY | HD_STATUS.STATUS_DF | HD_STATUS.STATUS_ERR;
                 reg.err = HD_ERROR.ERR_IDNF | HD_ERROR.ERR_ABRT;
@@ -746,13 +751,21 @@ namespace ZXMAK2.Hardware.Circuits.Ata
                 Logger.Info("ATA{0:X2}: ATAPI packet #{1:X2}", Id, command);
             }
 
+            // INQUIRY and REQUEST SENSE must not consume a pending change.
+            if (command != 0x03 && command != 0x12 && command != 0x1B && command != 0x1E &&
+                atapi_p.Observe())
+            {
+                Audio.Reset();
+                if (atapi_p.Disc != null)
+                {
+                    fail_atapi_command(0x06, 0x28, 0); // UNIT ATTENTION
+                    return;
+                }
+            }
             switch (command)
             {
                 case 0x00: // TEST UNIT READY
-                    if (atapi_p.IsMediaReady)
-                        complete_atapi_command();
-                    else
-                        fail_atapi_command(0x02, 0x3A, 0x00); // not ready, no medium
+                    if (require_disc()) complete_atapi_command();
                     return;
 
                 case 0x03: // REQUEST SENSE
@@ -771,19 +784,63 @@ namespace ZXMAK2.Hardware.Circuits.Ata
                     start_atapi_response(create_mode_sense_10_response(read_be_uint16(transbf, 7)));
                     return;
 
-                case 0x1B: // START STOP UNIT
+                case 0x47: // PLAY AUDIO MSF
+                    if (!require_disc()) return;
+                    Audio.Synchronize();
+                    byte error = Audio.Play(transbf);
+                    if (error != 0) fail_atapi_command(5, error, 0);
+                    else complete_atapi_command();
+                    return;
+
+                case 0x42: // READ SUB-CHANNEL, current position or header only
+                    if (!require_disc()) return;
+                    bool subQ = (transbf[2] & 0x40) != 0;
+                    if (subQ && transbf[3] != 1)
+                    {
+                        fail_atapi_command(5, 0x24, 0);
+                        return;
+                    }
+                    Audio.Synchronize();
+                    start_atapi_response(truncate_atapi_response(
+                        Audio.Position(subQ, (transbf[1] & 2) != 0), read_be_uint16(transbf, 7)));
+                    return;
+
+                case 0x4B: // PAUSE / RESUME
+                    if (!require_disc()) return;
+                    Audio.Synchronize();
+                    if (Audio.Pause((transbf[8] & 1) != 0)) complete_atapi_command();
+                    else fail_atapi_command(5, 0x2C, 0);
+                    return;
+
+                case 0x4E: // STOP PLAY/SCAN also succeeds while idle.
+                    Audio.Synchronize();
+                    Audio.Stop();
+                    complete_atapi_command();
+                    return;
+
+                case 0x1B: // START STOP UNIT. The host drive is never actuated.
+                    if ((transbf[4] & 2) != 0)
+                    {
+                        bool open = (transbf[4] & 1) == 0;
+                        if (open && atapi_p.Locked)
+                        {
+                            fail_atapi_command(5, 0x53, 2);
+                            return;
+                        }
+                        if (open) Audio.Reset();
+                        atapi_p.SetTray(open);
+                    }
+                    else if ((transbf[4] & 1) == 0) Audio.Reset();
+                    complete_atapi_command();
+                    return;
+
                 case 0x1E: // PREVENT/ALLOW MEDIUM REMOVAL
-                    // The host tray is deliberately not controlled by guest
-                    // software.  The selected Windows drive remains attached.
+                    atapi_p.Locked = (transbf[4] & 1) != 0;
                     complete_atapi_command();
                     return;
 
                 case 0x25: // READ CAPACITY (10)
-                    if (!atapi_p.IsMediaReady)
-                    {
-                        fail_atapi_command(0x02, 0x3A, 0x00);
-                        return;
-                    }
+                    if (!require_disc()) return;
                     start_atapi_response(create_read_capacity_response());
                     return;
 
@@ -798,42 +855,20 @@ namespace ZXMAK2.Hardware.Circuits.Ata
                     // before this command.  The Windows host controls the
                     // actual speed, so acknowledging the requested setting
                     // is the compatible ATAPI behaviour.
-                    if (!atapi_p.IsMediaReady)
-                    {
-                        fail_atapi_command(0x02, 0x3A, 0x00);
-                        return;
-                    }
+                    if (!require_disc()) return;
                     complete_atapi_command();
                     return;
 
                 case 0x43: // READ TOC/PMA/ATIP, formats 0 and 1
-                    if (!atapi_p.IsMediaReady)
-                    {
-                        fail_atapi_command(0x02, 0x3A, 0x00);
-                        return;
-                    }
-                    var tocFormat = (byte)(transbf[9] & 0x0F);
-                    if (tocFormat == 0)
-                    {
-                        start_atapi_response(create_read_toc_response(
-                            transbf[6],
-                            (transbf[1] & 0x02) != 0,
-                            read_be_uint16(transbf, 7)));
-                        return;
-                    }
-                    if (tocFormat == 1)
-                    {
-                        // Multi-session information. Time Gal's standard
-                        // loader uses this to locate the current ISO session
-                        // before it starts reading its directory. A Windows
-                        // logical optical drive exposes the active medium as
-                        // one address space, so that session starts at LBA 0.
-                        start_atapi_response(create_multi_session_response(
-                            (transbf[1] & 0x02) != 0,
-                            read_be_uint16(transbf, 7)));
-                        return;
-                    }
-                    fail_atapi_command(0x05, 0x24, 0x00);
+                    if (!require_disc()) return;
+                    // MMC uses byte 2. Keep the low-nibble byte 9 session
+                    // convention used by the legacy loader and the B41 probe.
+                    int format = transbf[2] & 15;
+                    if (format == 0 && transbf[9] != 0)
+                        format = (transbf[9] >> 6) != 0 ? transbf[9] >> 6 : transbf[9] & 15;
+                    var toc = atapi_p.Disc.Toc(format, transbf[6], (transbf[1] & 2) != 0);
+                    if (toc == null) fail_atapi_command(5, 0x24, 0);
+                    else start_atapi_response(truncate_atapi_response(toc, read_be_uint16(transbf, 7)));
                     return;
 
                 default:
@@ -843,13 +878,19 @@ namespace ZXMAK2.Hardware.Circuits.Ata
             }
         }
 
+        private bool require_disc()
+        {
+            if (atapi_p.Disc != null) return true;
+            if (atapi_p.TrayOpen) fail_atapi_command(2, 0x3A, 2);
+            else if (atapi_p.Loading) fail_atapi_command(2, 4, 1);
+            else if (atapi_p.Denied) fail_atapi_command(2, 4, 0);
+            else fail_atapi_command(2, 0x3A, 0);
+            return false;
+        }
+
         private void start_atapi_read(uint startLba, uint blocks)
         {
-            if (!atapi_p.IsMediaReady)
-            {
-                fail_atapi_command(0x02, 0x3A, 0x00);
-                return;
-            }
+            if (!require_disc()) return;
             if (blocks == 0)
             {
                 complete_atapi_command();
@@ -859,6 +900,11 @@ namespace ZXMAK2.Hardware.Circuits.Ata
             if (end > atapi_p.BlockCount)
             {
                 fail_atapi_command(0x05, 0x21, 0x00); // LBA out of range
+                return;
+            }
+            if (!atapi_p.Disc.Covers(startLba, (uint)end, false))
+            {
+                fail_atapi_command(5, 0x64, 0); // illegal mode for this track
                 return;
             }
             atapiResponse = null;
@@ -997,68 +1043,6 @@ namespace ZXMAK2.Hardware.Circuits.Ata
             write_be_uint32(response, 0, atapi_p.BlockCount - 1);
             write_be_uint32(response, 4, AtapiPasser.BlockSize);
             return response;
-        }
-
-        private byte[] create_read_toc_response(byte startingTrack, bool msf, ushort allocationLength)
-        {
-            // Format 0 contains the first/last track followed by 8-byte
-            // descriptors.  A data CD has one data track and a lead-out;
-            // returning both lets classic NemoIDE loaders determine the
-            // complete media layout instead of seeing a truncated TOC.
-            var includeTrackOne = startingTrack == 0 || startingTrack == 1;
-            var includeLeadOut = startingTrack == 0 || startingTrack == 1 || startingTrack == 0xAA;
-            if (!includeTrackOne && !includeLeadOut)
-            {
-                return new byte[0];
-            }
-
-            var descriptorCount = (includeTrackOne ? 1 : 0) + (includeLeadOut ? 1 : 0);
-            var response = new byte[4 + descriptorCount * 8];
-            var dataLength = response.Length - 2;
-            response[0] = (byte)(dataLength >> 8);
-            response[1] = (byte)dataLength;
-            response[2] = 1;
-            response[3] = 1;
-
-            var offset = 4;
-            if (includeTrackOne)
-            {
-                write_toc_descriptor(response, offset, 1, 0, msf);
-                offset += 8;
-            }
-            if (includeLeadOut)
-            {
-                write_toc_descriptor(response, offset, 0xAA, atapi_p.BlockCount, msf);
-            }
-            return truncate_atapi_response(response, allocationLength);
-        }
-
-        private static byte[] create_multi_session_response(bool msf, ushort allocationLength)
-        {
-            var response = new byte[12];
-            response[1] = 10;
-            response[2] = 1; // first complete session
-            response[3] = 1; // last complete session
-            write_toc_descriptor(response, 4, 1, 0, msf);
-            return truncate_atapi_response(response, allocationLength);
-        }
-
-        private static void write_toc_descriptor(byte[] response, int offset, byte track, uint lba, bool msf)
-        {
-            response[offset + 1] = 0x14; // data track, ADR=1
-            response[offset + 2] = track;
-            if (!msf)
-            {
-                write_be_uint32(response, offset + 4, lba);
-                return;
-            }
-
-            // CD MSF reports LBA 0 as 00:02:00 (the mandatory 150-frame
-            // lead-in), with the address stored in bytes 5..7.
-            var frames = (ulong)lba + 150;
-            response[offset + 5] = (byte)(frames / (60 * 75));
-            response[offset + 6] = (byte)((frames / 75) % 60);
-            response[offset + 7] = (byte)(frames % 75);
         }
 
         private static byte[] truncate_atapi_response(byte[] response, int allocationLength)

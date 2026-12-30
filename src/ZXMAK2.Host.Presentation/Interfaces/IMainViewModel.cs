@@ -17,7 +17,11 @@ namespace ZXMAK2.Host.Presentation.Interfaces
         bool IsSecureDigitalMounted(int secureDigitalIndex);
         MediaState GetMediaState(MediaStatusKind mediaKind, int index);
         bool ResetCmosState();
+        bool CanCaptureMouse { get; }
+        bool HasBiosSetup { get; }
+        void OpenBiosSetup();
         bool PrepareFactoryReset();
+        string ActiveMachineName { get; }
         bool PrepareClose();
         bool HasPendingSdChanges { get; }
         int GetEvoDisplayMode();

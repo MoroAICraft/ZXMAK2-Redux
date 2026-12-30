@@ -18,15 +18,10 @@ namespace ZXMAK2.Hardware
     {
         #region Fields
 
-        private readonly Queue<SndOut> m_sndQueue = new Queue<SndOut>();
-        private readonly Queue<SndOut> m_sndQueueNext = new Queue<SndOut>();
-        private SndOut m_sndQueueLast;
-        private SndOut m_sndQueueNextLast;
-        // Recycle only events already consumed by Render. Pending events (and
-        // over-frame snapshots during ApplyTimings) never enter this pool.
-        // Bounded retention; reaching the cap does NOT drop sound events.
-        private SndOut[] m_sndPool = new SndOut[256];
-        private int m_sndPoolCount;
+        // Packed DAC transitions in submission order. A value belongs to its
+        // frame even when the next frame has a different clock length.
+        private readonly List<SndOut> m_sndQueue = new List<SndOut>(256);
+        private readonly List<SndOut> m_sndQueueNext = new List<SndOut>();
         
         private CpuUnit m_cpu;
         private IUlaFrameTiming m_variableFrameTiming;
@@ -146,6 +141,36 @@ namespace ZXMAK2.Hardware
             m_pcmBuffer[sampleIndex] = (uint)(ushort)left | ((uint)(ushort)right << 16);
         }
 
+        // Input is already signed stereo at the host rate. Keep writing
+        // into the pending buffer only: FrameSound retains the previous one.
+        protected void WriteStereoPcm(int start, short[] samples, int count, int volume)
+        {
+            if (samples == null || volume == 0)
+            {
+                Array.Clear(m_pcmBuffer, start, count);
+                return;
+            }
+            if (volume == 100 && BitConverter.IsLittleEndian)
+            {
+                Buffer.BlockCopy(samples, 0, m_pcmBuffer, start * 4, count * 4);
+                return;
+            }
+            double gain = volume / 100D;
+            for (int i = 0; i < count; i++)
+            {
+                int left = (int)(samples[2 * i] * gain);
+                int right = (int)(samples[2 * i + 1] * gain);
+                WritePcmSample(start + i,
+                    (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, left)),
+                    (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, right)));
+            }
+        }
+
+        protected void CopyLittleEndianPcm(int start, byte[] samples, int count)
+        {
+            Buffer.BlockCopy(samples, 0, m_pcmBuffer, start * 4, count * 4);
+        }
+
         public int Volume
         {
             get { return m_volume; }
@@ -183,11 +208,8 @@ namespace ZXMAK2.Hardware
                     // FrameSound retains the buffer identity acquired at connect.
                     if (existingBuffer != null && existingBuffer.Length == m_audioBuffer.Length)
                         m_audioBuffer = existingBuffer;
-                    foreach (var value in overFrame)
-                    {
-                        m_sndQueueNext.Enqueue(value);
-                        m_sndQueueNextLast = value;
-                    }
+                    if (overFrame.Length != 0)
+                        m_sndQueueNext.AddRange(overFrame);
                     m_frameTactCount = nextLength;
                 }
                 m_startStamp = m_cpu.Tact - m_variableFrameTiming.GetFrameTact(m_cpu.Tact);
@@ -220,14 +242,11 @@ namespace ZXMAK2.Hardware
                 return;
             }
             m_sndQueue.Clear();
-            m_sndQueueLast = null;
-            while (m_sndQueueNext.Count > 0)
+            if (m_sndQueueNext.Count != 0)
             {
-                var value = m_sndQueueNext.Dequeue();
-                m_sndQueue.Enqueue(value);
-                m_sndQueueLast = value;
+                m_sndQueue.AddRange(m_sndQueueNext);
+                m_sndQueueNext.Clear();
             }
-            m_sndQueueNextLast = null;
         }
 
         protected virtual void OnEndFrame()
@@ -317,8 +336,6 @@ namespace ZXMAK2.Hardware
                 m_pcmBuffer = new uint[bufferLength];
             m_sndQueue.Clear();
             m_sndQueueNext.Clear();
-            m_sndQueueLast = null;
-            m_sndQueueNextLast = null;
 
             m_tick = 0;
             m_dstPos = m_dstStart = 0;
@@ -340,57 +357,36 @@ namespace ZXMAK2.Hardware
             var frameLength = m_frameTactCount;
             var isNextFrame = timestamp >= frameLength;
             var queue = isNextFrame ? m_sndQueueNext : m_sndQueue;
-            var previous = isNextFrame ? m_sndQueueNextLast : m_sndQueueLast;
             var queueTimestamp = isNextFrame ? timestamp - frameLength : timestamp;
 
             // Keep the original timestamp guard even for an unchanged level.
             // Current/next frame tails are independent: m_mix_* is only updated
             // later by Render and is not the last submitted DAC value.
-            if (previous != null && previous.Left == left &&
-                previous.Right == right && queue.Count != 0)
+            if (queue.Count != 0)
             {
-                m_lastDacTact = queueTimestamp;
-                return;
+                var previous = queue[queue.Count - 1];
+                if (previous.Left == left && previous.Right == right)
+                {
+                    m_lastDacTact = queueTimestamp;
+                    return;
+                }
             }
 
-            SndOut sndout;
-            if (m_sndPoolCount != 0)
-            {
-                sndout = m_sndPool[--m_sndPoolCount];
-                m_sndPool[m_sndPoolCount] = null;
-            }
-            else
-                sndout = new SndOut();
-            sndout.Timestamp = queueTimestamp;
-            sndout.Left = left;
-            sndout.Right = right;
-            queue.Enqueue(sndout);
-            if (isNextFrame)
-            {
-                m_sndQueueNextLast = sndout;
-            }
-            else
-            {
-                m_sndQueueLast = sndout;
-            }
+            queue.Add(new SndOut { Timestamp = queueTimestamp, Left = left, Right = right });
             m_lastDacTact = queueTimestamp;
         }
 
-        private void Render(Queue<SndOut> queue, int clkTicks)
+        private void Render(List<SndOut> queue, int clkTicks)
         {
             try
             {
                 StartFrame();
-                while (queue.Count > 0)
+                for (int i = 0; i < queue.Count; i++)
                 {
-                    var src = queue.Dequeue();
-                    // if (src.timestamp > clk_ticks) continue; // wrong input data leads to crash
+                    var src = queue[i];
                     Update(src.Timestamp, src.Left, src.Right);
-                    if (m_sndPoolCount == m_sndPool.Length && m_sndPool.Length < 8192)
-                        Array.Resize(ref m_sndPool, m_sndPool.Length * 2);
-                    if (m_sndPoolCount < m_sndPool.Length)
-                        m_sndPool[m_sndPoolCount++] = src;
                 }
+                queue.Clear();
                 EndFrame(clkTicks);
             }
             catch (Exception ex)
@@ -473,24 +469,30 @@ namespace ZXMAK2.Hardware
                     // assume s_filterCoeff is symmetric
                     uint val_l = m_mix_l * FilterSumHalfU;
                     uint val_r = m_mix_r * FilterSumHalfU;
-                    do
+                    if (m_dstPos < m_audioBuffer.Length)
                     {
-                        // check buffer overlap
-                        if (m_dstPos >= m_audioBuffer.Length)
-                        {
-                            break;
-                        }
-                        uint sampleValue2 = ((m_s2_l + val_l) >> 16) +
-                            ((m_s2_r + val_r) & 0xFFFF0000); // save s2+val
-
-                        // [write sample]
-                        m_audioBuffer[m_dstPos] = GetSigned(sampleValue2);
-                        m_dstPos++;
-
+                        // This sample still has a contribution from the previous
+                        // edge. After it both halves of every complete sample
+                        // are identical until the next edge.
+                        uint edge = ((m_s2_l + val_l) >> 16) +
+                            ((m_s2_r + val_r) & 0xFFFF0000);
+                        m_audioBuffer[m_dstPos++] = GetSigned(edge);
                         m_tick += TICK_F;
-                        m_s2_l = val_l; m_s2_r = val_r; // s2=s1, s1=0;
+                        m_s2_l = val_l;
+                        m_s2_r = val_r;
 
-                    } while (((endTick ^ m_tick) & ~(TICK_F - 1)) != 0);
+                        uint full = unchecked(endTick - m_tick) >> (int)TICK_FF;
+                        int count = Math.Min((int)full, m_audioBuffer.Length - m_dstPos);
+                        if (count > 0)
+                        {
+                            uint sample = GetSigned(((val_l + val_l) >> 16) |
+                                ((val_r + val_r) & 0xFFFF0000));
+                            int limit = m_dstPos + count;
+                            for (int i = m_dstPos; i < limit; i++)
+                                m_audioBuffer[i] = sample;
+                            m_dstPos = limit;
+                        }
+                    }
                 }
 
                 m_tick = endTick;
@@ -507,12 +509,11 @@ namespace ZXMAK2.Hardware
 
         private static uint GetSigned(uint sample)
         {
-            var left = (ushort)sample + short.MinValue;
-            var right = (ushort)(sample>>16) + short.MinValue;
-            return (uint)((ushort)left | ((ushort)right << 16));
+            // Offset binary to signed 16-bit, independently in both halves.
+            return sample ^ 0x80008000U;
         }
 
-        private class SndOut
+        private struct SndOut
         {
             public int Timestamp; // in 'system clock' ticks
             public uint Left;

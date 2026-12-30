@@ -59,8 +59,7 @@
             //
             // groupBoxAudio
             //
-            this.groupBoxAudio.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left)
-            | System.Windows.Forms.AnchorStyles.Right)));
+            this.groupBoxAudio.Dock = System.Windows.Forms.DockStyle.Bottom;
             this.groupBoxAudio.Controls.Add(this.lblMasterVolume);
             this.groupBoxAudio.Controls.Add(this.lblMasterPercent);
             this.groupBoxAudio.Controls.Add(this.trkMasterVolume);
@@ -145,6 +144,7 @@
             this.Controls.Add(this.groupBox);
             this.Name = "ControlSettingsUla";
             this.Size = new System.Drawing.Size(300, 332);
+            InitializeConnectorControls();
             this.groupBox.ResumeLayout(false);
             this.groupBox.PerformLayout();
             this.groupBoxAudio.ResumeLayout(false);

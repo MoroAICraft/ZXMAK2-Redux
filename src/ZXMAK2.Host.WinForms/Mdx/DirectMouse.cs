@@ -35,7 +35,6 @@ namespace ZXMAK2.Host.WinForms.Mdx
         private Form _form;
         private IntPtr _hWnd;
         private DirectInputDevice8W _device;
-        private bool _active;
 
 
         #region .ctor
@@ -58,16 +57,18 @@ namespace ZXMAK2.Host.WinForms.Mdx
 
         public void Dispose()
         {
-            if (_device != null)
+            _form.Deactivate -= WndDeactivate;
+            lock (_state)
             {
-                _active = false;
+                if (_device == null) return;
+                _state.Release();
                 var hr = _device.Unacquire();
                 if (hr.IsFailure)
                 {
                     Logger.Error("DirectMouse.Dispose: {0}", hr);
                 }
+                Dispose(ref _device);
             }
-            Dispose(ref _device);
         }
 
         #endregion .ctor
@@ -82,57 +83,46 @@ namespace ZXMAK2.Host.WinForms.Mdx
 
         public bool IsCaptured
         {
-            get { return _active; }
+            get { return _state.Active; }
         }
 
         private DIMOUSESTATE _diState;
         public void Scan()
         {
-            if (!_active || _device==null)
+            if (!IsCaptured) return;
+            // DirectInput is polled on the emulation thread. Focus and Ctrl+Alt
+            // can release it on the UI thread during GetDeviceState.
+            lock (_state)
             {
-                return;
-            }
-            var hr = _device.GetDeviceState(out _diState);
-            if (hr.IsSuccess)
-            {
-                _state.Update(ref _diState);
-            }
-            else//if(ErrorCode.DIERR_NOTACQUIRED)
-            {
-                Uncapture();    
+                if (!IsCaptured || _device == null) return;
+                var hr = _device.GetDeviceState(out _diState);
+                if (hr.IsSuccess) _state.Update(ref _diState);
+                else Uncapture();
             }
         }
 
         public void Capture()
         {
-            if (_device == null || _active)
+            lock (_state)
             {
-                return;
-            }
-            var hr = _device.SetCooperativeLevel(_hWnd, DISCL.EXCLUSIVE | DISCL.FOREGROUND);
-            if (hr.IsSuccess)
-            {
-                hr = _device.Acquire();
-                _active = true;
-            }
-            if (hr.IsFailure)
-            {
-                Uncapture();
+                if (_device == null || IsCaptured) return;
+                var hr = _device.SetCooperativeLevel(_hWnd, DISCL.EXCLUSIVE | DISCL.FOREGROUND);
+                if (hr.IsSuccess) hr = _device.Acquire();
+                if (hr.IsSuccess) _state.BeginCapture();
+                else Uncapture();
             }
         }
 
         public void Uncapture()
         {
-            if (_device == null)
+            lock (_state)
             {
-                return;
+                bool captured = IsCaptured;
+                _state.Release();
+                if (_device == null) return;
+                if (captured) _device.Unacquire();
+                _device.SetCooperativeLevel(_hWnd, DISCL.NONEXCLUSIVE | DISCL.FOREGROUND);
             }
-            if (_active)
-            {
-                _device.Unacquire();
-            }
-            _device.SetCooperativeLevel(_hWnd, DISCL.NONEXCLUSIVE | DISCL.FOREGROUND);
-            _active = false;
         }
 
 
@@ -157,11 +147,32 @@ namespace ZXMAK2.Host.WinForms.Mdx
         #endregion Private
 
 
-        private class MouseStateWrapper : IMouseState
+        private class MouseStateWrapper : ICapturedMouseState
         {
             private int m_x = 128;
             private int m_y = 128;
-            private int m_b = 0;
+            private volatile int m_b;
+            private volatile int captureId;
+            private volatile bool active;
+            private int nextCapture;
+
+            public int CaptureId { get { return captureId; } }
+            public bool Active { get { return active; } }
+
+            internal void BeginCapture()
+            {
+                m_b = 0;
+                if (nextCapture == int.MaxValue) nextCapture = 0;
+                nextCapture++;
+                active = true;
+            }
+
+            internal void Release()
+            {
+                active = false;
+                captureId = 0;
+                m_b = 0;
+            }
 
             internal MouseStateWrapper()
             {
@@ -181,6 +192,8 @@ namespace ZXMAK2.Host.WinForms.Mdx
                 if ((state.rgbButton5 & 0x80) != 0) m_b |= 32;
                 if ((state.rgbButton6 & 0x80) != 0) m_b |= 64;
                 if ((state.rgbButton7 & 0x80) != 0) m_b |= 128;
+                // Only a real poll can report a neutral frame after capture.
+                captureId = nextCapture;
             }
 
             public int X { get { return m_x; } }

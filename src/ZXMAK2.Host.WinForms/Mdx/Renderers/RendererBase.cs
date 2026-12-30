@@ -27,6 +27,7 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
         #region Fields
 
         protected readonly AllocatorPresenter Allocator;
+        private readonly Action<int, int> _renderIfVisible;
 
         #endregion Fields
 
@@ -36,6 +37,7 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
         public RendererBase(AllocatorPresenter allocator)
         {
             Allocator = allocator;
+            _renderIfVisible = RenderIfVisible;
         }
 
         public void Dispose()
@@ -95,14 +97,15 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
             {
                 return;
             }
-            Allocator.ExecuteSynchronized(() =>
+            Allocator.ExecuteSynchronized(_renderIfVisible, width, height);
+        }
+
+        private void RenderIfVisible(int width, int height)
+        {
+            if (IsLoaded && IsVisible)
             {
-                if (!IsLoaded || !IsVisible)
-                {
-                    return;
-                }
                 RenderSynchronized(width, height);
-            });
+            }
         }
 
         #endregion IRenderer

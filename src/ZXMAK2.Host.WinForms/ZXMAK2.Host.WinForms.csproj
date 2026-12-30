@@ -78,6 +78,7 @@
     <Compile Include="Mdx\Renderers\IconRenderer.cs" />
     <Compile Include="Mdx\Renderers\RendererBase.cs" />
     <Compile Include="Mdx\Renderers\VideoRenderer.cs" />
+    <Compile Include="Mdx\Renderers\PixelScaling.cs" />
     <Compile Include="Services\ObjectSelectorDialog.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -111,6 +112,9 @@
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="Views\Configuration\Devices\CtlSettingsPentEvo.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Views\Configuration\Devices\CtlSettingsKempstonMouse.cs">
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Include="Views\Configuration\Devices\CtlSettingsZsdPentEvo.cs">
@@ -169,6 +173,7 @@
     <Compile Include="Views\FormView.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Views\MainView.Recording.cs" />
     <Compile Include="Views\MainView.cs">
       <SubType>Form</SubType>
     </Compile>

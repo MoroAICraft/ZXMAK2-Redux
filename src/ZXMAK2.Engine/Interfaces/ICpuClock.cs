@@ -49,6 +49,12 @@ namespace ZXMAK2.Engine.Interfaces
         int GetPortWait(ushort address);
     }
 
+    // Byte adapters can consume a port cycle without starting a device cycle.
+    public interface IDirectionalPortTiming : ICpuPortTiming
+    {
+        int GetPortWait(ushort address, bool write);
+    }
+
     /// <summary>
     /// Optional machine clock latch at the CPU refresh boundary.
     /// CpuClockMultiplier reports the applied rate, not the port request.
@@ -57,5 +63,15 @@ namespace ZXMAK2.Engine.Interfaces
     public interface ICpuRefreshClock : ICpuPortTiming
     {
         void LatchClockAtRefresh();
+    }
+
+    /// <summary>
+    /// Optional integral clock with a side-effect-free refresh when stable.
+    /// Returning false guarantees that neither the ratio nor device state
+    /// changes at this refresh. Time is then settled at the next bus boundary.
+    /// </summary>
+    public interface IConditionalRefreshClock : ICpuRefreshClock
+    {
+        bool RefreshPending { get; }
     }
 }

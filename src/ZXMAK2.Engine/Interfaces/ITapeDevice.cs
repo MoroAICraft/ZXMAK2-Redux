@@ -16,7 +16,7 @@ namespace ZXMAK2.Engine.Interfaces
 		bool IsPlay { get; }
 		bool HasTape { get; }
 		int TactsPerSecond { get; }
-		// TAP/TZX pulse lengths use the original 3.5 MHz Z80 timebase.  The
+		// Tape periods use the Z80 timebase, including WAV/CSW imports. The
 		// active machine profile supplies a factor when it advances Cpu.Tact
 		// in another domain (BaseConf is explicitly 8).
 		int TapePulseClockMultiplier { get; }

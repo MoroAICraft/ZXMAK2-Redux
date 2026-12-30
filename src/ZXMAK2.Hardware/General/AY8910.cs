@@ -29,6 +29,7 @@ namespace ZXMAK2.Hardware.General
         private int m_portData;
         
         private double m_lastTime;
+        private TsConf.TsAyOutput m_tsAy;
 
         #endregion Fields
 
@@ -196,6 +197,23 @@ namespace ZXMAK2.Hardware.General
         {
             base.BusInit(bmgr);
             m_lastTime = 0D;
+            // Standard TS-Labs top.v ties ay_mod to 00 (28 MHz / 16),
+            // including when the internal socket has just been restored.
+            if (this is Evo.AYCHRV && bmgr.FindDevice<TsConf.MemoryTsConf>() != null)
+            {
+                m_chip.ChipFrequency = 1750000;
+                // With stereo panning the strongest side sums to 176% of
+                // one channel. Mono permits all three at full level.
+                // Keep the offset fixed when the user adjusts the volume.
+                int center = m_chip.PanType == PanType.Mono ? 32768 : 19224;
+                m_tsAy = new TsConf.TsAyOutput(AudioBuffer.Length, center);
+                m_chip.UpdateHandler = m_tsAy.Change;
+            }
+            else
+            {
+                m_tsAy = null;
+                m_chip.UpdateHandler = UpdateDac;
+            }
             m_memory = m_noDos ? bmgr.FindDevice<IMemoryDevice>() : null;
             bmgr.Events.SubscribeWrIo(MaskAddr, PortAddr & MaskAddr, WritePortAddr);   // #FFFD (reg#)
             bmgr.Events.SubscribeRdIo(MaskAddr, PortAddr & MaskAddr, ReadPortData);    // #FFFD (rd data/reg#)
@@ -214,7 +232,10 @@ namespace ZXMAK2.Hardware.General
             {
                 Logger.Warn("EndFrame: m_lastTime={0:F9}", m_lastTime);
             }
-            base.OnEndFrame();
+            if (m_tsAy != null)
+                m_tsAy.Finish(AudioBuffer);
+            else
+                base.OnEndFrame();
         }
 
         private void WritePortAddr(ushort addr, byte value, ref bool handled)

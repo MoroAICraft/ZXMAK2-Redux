@@ -4,6 +4,8 @@ using System.Xml;
 using ZXMAK2.Engine;
 using ZXMAK2.Engine.Entities;
 using ZXMAK2.Engine.Interfaces;
+using ZXMAK2.Hardware.General;
+using ZXMAK2.Hardware.TsConf;
 
 namespace ZXMAK2.Host.WinForms.Tools
 {
@@ -54,7 +56,7 @@ namespace ZXMAK2.Host.WinForms.Tools
         private static string WithoutVolume(XmlNode node)
         {
             var copy = node.CloneNode(true);
-            foreach (XmlAttribute attribute in copy.SelectNodes(".//@volume | .//@masterVolume"))
+            foreach (XmlAttribute attribute in copy.SelectNodes(".//@volume | .//@masterVolume | .//@vdac4Gain"))
                 attribute.OwnerElement.RemoveAttributeNode(attribute);
             return copy.OuterXml;
         }
@@ -75,8 +77,25 @@ namespace ZXMAK2.Host.WinForms.Tools
 
         public static bool TryApplyVolumes(BusManager current, IBus pending)
         {
+            return TryApplyLiveSettings(current, pending, false);
+        }
+
+        // A button swap should not reconnect a running VDAC4 game or remount
+        // its media. Port addresses, masks and device order still require reconnect.
+        public static bool TryApplyLiveSettings(BusManager current, IBus pending, bool includeMouse)
+        {
             var oldState = Snapshot(current);
             var newState = Snapshot(pending);
+            if (includeMouse)
+            {
+                foreach (var root in new[] { oldState, newState })
+                {
+                    var mouse = FindDevice(root, typeof(KempstonMouseDevice).FullName);
+                    if (mouse == null) continue;
+                    mouse.RemoveAttribute("enabled");
+                    mouse.RemoveAttribute("buttonMapping");
+                }
+            }
             if (WithoutVolume(oldState) != WithoutVolume(newState)) return false;
             var live = current.FindDevices<BusDeviceBase>();
             var staged = pending.FindDevices<BusDeviceBase>();
@@ -92,6 +111,14 @@ namespace ZXMAK2.Host.WinForms.Tools
             {
                 var property = live[i].GetType().GetProperty("Volume");
                 if (property != null) property.SetValue(live[i], property.GetValue(staged[i], null), null);
+                var ts = live[i] as MemoryTsConf;
+                if (ts != null) ts.SetVdac4Gain(((MemoryTsConf)staged[i]).Vdac4GainPercent);
+                var mouse = live[i] as KempstonMouseDevice;
+                if (includeMouse && mouse != null)
+                {
+                    var settings = (KempstonMouseDevice)staged[i];
+                    mouse.SetOptions(settings.Enabled, settings.ButtonMapping);
+                }
             }
             var pendingBus = pending as BusManager;
             if (pendingBus != null) current.SetMasterVolumeLive(pendingBus.MasterVolume);

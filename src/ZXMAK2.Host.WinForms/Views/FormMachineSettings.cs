@@ -16,6 +16,7 @@ using ZXMAK2.Host.Entities;
 using ZXMAK2.Host.WinForms.Views.Configuration.Devices;
 using ZXMAK2.Host.WinForms.Tools;
 using ZXMAK2.Hardware.Evo;
+using ZXMAK2.Hardware.TsConf;
 using ZXMAK2.Hardware.General;
 
 
@@ -532,7 +533,7 @@ namespace ZXMAK2.Host.WinForms.Views
             }
             m_ctlList.Clear();
             m_devList.Clear();
-            var isPentEvo = m_workBus.FindDevice<UlaPentEvo>() != null;
+            var isPentEvo = m_workBus.FindDevice<IEvoAudioSlots>() != null;
             foreach (var device in m_workBus.FindDevices<BusDeviceBase>())
             {
                 // Physical ZXBUS boards and the internal music socket are
@@ -571,7 +572,7 @@ namespace ZXMAK2.Host.WinForms.Views
 
             if (isPentEvo)
             {
-                var pentEvo = m_workBus.FindDevice<UlaPentEvo>();
+                var pentEvo = m_workBus.FindDevice<IEvoAudioSlots>();
                 var internalMusic = (BusDeviceBase)
                     m_workBus.FindDevice<TurboSoundFmPro>() ??
                     m_workBus.FindDevice<AYCHRV>();
@@ -580,17 +581,17 @@ namespace ZXMAK2.Host.WinForms.Views
                     m_workBus, m_host, internalMusic);
                 m_pentEvoZxBusControl = new CtlSettingsPentEvoZxBus();
                 m_pentEvoZxBusControl.Initialize(m_workBus, m_host, pentEvo);
-                var ulaIndex = m_devList.FindIndex(device => device is UlaPentEvo);
+                var ulaIndex = m_devList.FindIndex(device => device is IEvoAudioSlots);
                 insertSpecialListViewItem(
                     ulaIndex >= 0 ? ulaIndex + 1 : 1,
                     m_pentEvoMusicControl,
                     BusDeviceCategory.Music,
-                    "Internal PentEvo");
+                    pentEvo is UlaTsConf ? "Internal TS-Conf" : "Internal PentEvo");
                 insertSpecialListViewItem(
                     ulaIndex >= 0 ? ulaIndex + 2 : 2,
                     m_pentEvoZxBusControl,
                     BusDeviceCategory.Other,
-                    "ZXBUS PentEvo");
+                    pentEvo is UlaTsConf ? "ZXBUS TS-Conf" : "ZXBUS PentEvo");
 
                 m_neoGsSdControl = new CtlSettingsNeoGsSd();
                 m_neoGsSdControl.Initialize(m_workBus, m_host);
@@ -610,6 +611,17 @@ namespace ZXMAK2.Host.WinForms.Views
                 PentEvoZxBusConfigurationChanged(
                     m_pentEvoZxBusControl,
                     EventArgs.Empty);
+            }
+
+            if (m_workBus.FindDevice<MemoryTsConf>() != null)
+            {
+                var ula = m_ctlList.OfType<CtlSettingsUla>().FirstOrDefault();
+                var ide = m_ctlList.OfType<CtlSettingsIdePentEvo>().FirstOrDefault();
+                if (ula != null && ide != null)
+                {
+                    ula.ConnectorChanged += delegate { ide.PreviewConnector(ula.SelectedHardware == TsHardware.StandardIde); };
+                    ide.PreviewConnector(ula.SelectedHardware == TsHardware.StandardIde);
+                }
             }
 
             lstNavigation.SelectedItems.Clear();
@@ -690,7 +702,7 @@ namespace ZXMAK2.Host.WinForms.Views
                 e.ItemIndex < m_devList.Count &&
                 m_devList[e.ItemIndex] != null;
             btnAdd.Enabled = true;
-            btnRemove.Enabled = allowRemove;
+            btnRemove.Enabled = allowRemove && !TsSystemDevice(m_devList[e.ItemIndex]);
             btnUp.Enabled = IsMoveUpAllowed();
             btnDown.Enabled = IsMoveDownAllowed();
         }
@@ -779,6 +791,19 @@ namespace ZXMAK2.Host.WinForms.Views
                     return;
                 }
 
+                // Older custom profiles could remove the built-in controller.
+                // Recreate empty sockets only when switching back to IDE.
+                var oldTs = m_vm.Bus.FindDevice<MemoryTsConf>();
+                var newTs = m_workBus.FindDevice<MemoryTsConf>();
+                bool wiringChanged = oldTs != null && newTs != null && oldTs.Hardware != newTs.Hardware;
+                bool networkChanged = oldTs != null && newTs != null && oldTs.Network != newTs.Network;
+                if (wiringChanged && newTs.UsesStandardIde && m_workBus.FindDevice<IdePentEvo>() == null)
+                {
+                    var controller = new IdePentEvo();
+                    controller.DisconnectHardDisk();
+                    m_workBus.Add(controller);
+                }
+
                 var ideMediaChanged = IsIdeMediaChanged(
                     m_vm.Bus.FindDevice<IdePentEvo>(),
                     m_workBus.FindDevice<IdePentEvo>());
@@ -790,8 +815,10 @@ namespace ZXMAK2.Host.WinForms.Views
                     GetNeoGsMediaDevice(m_workBus));
                 var soundHardwareChanged = MachineSettingsPolicy.SoundHardwareChanged(m_vm.Bus, m_workBus);
                 m_vm.DoStop();
-                if (MachineSettingsPolicy.TryApplyVolumes((BusManager)m_vm.Bus, m_workBus))
+                if (!wiringChanged && !networkChanged && MachineSettingsPolicy.TryApplyLiveSettings((BusManager)m_vm.Bus, m_workBus, true))
                 {
+                    if (m_host != null && m_host.IsCaptured && !m_vm.Bus.FindDevices<IMouseDevice>().Any(InputAggregator.IsMouseEnabled))
+                        m_host.Uncapture();
                     foreach (var joystick in m_ctlList.OfType<CtlSettingsJoystick>()) joystick.CommitProfileLibrary();
                     m_vm.SaveConfig();
                     Close();
@@ -809,6 +836,9 @@ namespace ZXMAK2.Host.WinForms.Views
                 XmlDocument xml = new XmlDocument();
                 XmlNode root = xml.AppendChild(xml.CreateElement("Bus"));
                 m_workBus.SaveConfigXml(root);
+                // Validation is complete. A cancelled media prompt leaves
+                // this dialog open and the same sandbox must reconnect on retry.
+                m_workBus.Disconnect();
 
                 // Internal Apply calls during Add/rebuild only stage edits.
                 // Write the shared profile library at the user's final Apply.
@@ -828,6 +858,14 @@ namespace ZXMAK2.Host.WinForms.Views
                     if (session.HasPendingChanges && !session.PrepareForMediaChange()) return;
                 foreach(var joystick in m_ctlList.OfType<CtlSettingsJoystick>()) joystick.CommitProfileLibrary();
 
+                if (!string.Equals(((BusManager)m_vm.Bus).ProfileId, m_workBus.ProfileId,
+                    StringComparison.Ordinal))
+                {
+                    ((VirtualMachine)m_vm).SwitchProfile(root);
+                    if (running) m_vm.DoRun();
+                    Close();
+                    return;
+                }
 
                 var bmgr = m_vm.Bus;
                 rollback = MachineSettingsPolicy.Snapshot(bmgr);
@@ -847,7 +885,7 @@ namespace ZXMAK2.Host.WinForms.Views
                 ula = bmgr.FindDevice<IUlaDevice>();
                 if (ula != null) ula.PortFE = (byte)portFE;
                 var memory = bmgr.FindDevice<IMemoryDevice>();
-                if (ideMediaChanged || sdMediaChanged || neoGsSdMediaChanged || soundHardwareChanged)
+                if (ideMediaChanged || sdMediaChanged || neoGsSdMediaChanged || soundHardwareChanged || wiringChanged || networkChanged)
                 {
                     // Media replacement is completed by the same cold start
                     // for IDE and SD. The emulated device sees a clean power
@@ -973,11 +1011,18 @@ namespace ZXMAK2.Host.WinForms.Views
             }
         }
 
+        private bool TsSystemDevice(BusDeviceBase device)
+        {
+            var ts = m_workBus.FindDevice<MemoryTsConf>();
+            return device is MemoryTsConf || device is UlaTsConf || device is CmosTsConf ||
+                (ts != null && (device is IdePentEvo || device is FddTsConf || device is IKeyboardDevice));
+        }
+
         private void btnRemove_Click(object sender, EventArgs e)
         {
             int index = getSelectedIndex();
             if (index >= 0 && index < m_devList.Count &&
-                m_devList[index] != null)
+                m_devList[index] != null && !TsSystemDevice(m_devList[index]))
             {
                 m_workBus.Remove(m_devList[index]);
                 var control = (UserControl)m_ctlList[index];
@@ -1008,6 +1053,20 @@ namespace ZXMAK2.Host.WinForms.Views
                     wizard.IgnoreList =
                         m_workBus.FindDevices<BusDeviceBase>();
                     var additionalIgnoreTypes = new List<Type>();
+                    additionalIgnoreTypes.Add(typeof(MemoryTsConf));
+                    additionalIgnoreTypes.Add(typeof(UlaTsConf));
+                    additionalIgnoreTypes.Add(typeof(CmosTsConf));
+                    additionalIgnoreTypes.Add(typeof(FddTsConf));
+                    if (m_workBus.FindDevice<MemoryTsConf>() != null)
+                    {
+                        foreach (var item in DeviceEnumerator.Descriptors)
+                            if (typeof(IUlaDevice).IsAssignableFrom(item.Type) ||
+                                typeof(IMemoryDevice).IsAssignableFrom(item.Type) ||
+                                typeof(IPersistentStateDevice).IsAssignableFrom(item.Type) ||
+                                (item.Type.Namespace == typeof(UlaPentEvo).Namespace && item.Type != typeof(ZsdPentEvo) &&
+                                 item.Type != typeof(IdePentEvo) && item.Type != typeof(BeeperPentEvo)))
+                                additionalIgnoreTypes.Add(item.Type);
+                    }
                     // Physical expansion boards are installed only through
                     // one of PentEvo's two real ZXBUS slots.
                     additionalIgnoreTypes.Add(typeof(NeoGsDevice));
@@ -1186,7 +1245,12 @@ namespace ZXMAK2.Host.WinForms.Views
 
             if (busNode != null)
             {
-                initConfig(busNode);
+                try { initConfig(MachineProfiles.LoadMachineBus(busNode.Attributes["name"].Value)); }
+                catch (Exception ex)
+                {
+                    Logger.Error(ex);
+                    Locator.Resolve<IUserMessage>().Error("Cannot load the machine profile!\n\n{0}", ex.Message);
+                }
             }
             else
             {

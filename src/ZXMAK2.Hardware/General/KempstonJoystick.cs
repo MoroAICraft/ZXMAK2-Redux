@@ -275,7 +275,9 @@ namespace ZXMAK2.Hardware.General
 
         protected virtual void ReadPort1F(ushort addr, ref byte value, ref bool handled)
         {
-            if (handled || (m_memory != null && m_memory.DOSEN)) // nodos?
+            var ts = m_memory as TsConf.MemoryTsConf;
+            if (handled || (m_memory != null && m_memory.DOSEN) ||
+                (ts != null && (ts.Registers[0x29] & 128) != 0))
                 return;
             handled = true;
             value = GetOutput();

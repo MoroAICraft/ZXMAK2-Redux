@@ -37,7 +37,7 @@ namespace ZXMAK2.Hardware.Evo
 
         public override void BusInit(IBusManager bmgr)
         {
-            if (bmgr.FindDevice<UlaPentEvo>() == null)
+            if (bmgr.FindDevice<IEvoAudioSlots>() == null)
                 throw new InvalidOperationException("ZX OPL3 (UR4QBP) requires a ZX Evolution ZXBUS slot.");
             if (bmgr.FindDevice<ZxmMoonSoundDevice>() != null ||
                 bmgr.FindDevice<ZxMultiSoundMaxDevice>() != null ||
@@ -143,6 +143,13 @@ namespace ZXMAK2.Hardware.Evo
                     m_currentLeft = m_nativeBuffer[nativeIndex * 2];
                     m_currentRight = m_nativeBuffer[nativeIndex * 2 + 1];
                     nativeIndex++;
+                }
+                // Native synthesis, timers, phase and both history samples
+                // have advanced. Only skip the interpolation of four zeros.
+                if ((m_previousLeft | m_previousRight | m_currentLeft | m_currentRight) == 0)
+                {
+                    WritePcmSample(m_renderSample++, 0, 0);
+                    continue;
                 }
                 // Causal interpolation: no future chip samples across writes.
                 var left = (short)Math.Round((m_previousLeft + (m_currentLeft - m_previousLeft) * m_phase) * gain);

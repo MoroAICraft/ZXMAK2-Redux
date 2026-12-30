@@ -12,6 +12,7 @@ namespace ZXMAK2.Host.Entities
         public int StartTact { get; private set; }
         public double UpdateTime { get; private set; }
         public bool IsRefresh { get; private set; }
+        public bool SoundSynchronized { get; internal set; }
         public int SampleRate { get; private set; }
         public string DiagnosticText { get; private set; }
 

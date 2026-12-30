@@ -23,6 +23,18 @@ namespace ZXMAK2.Hardware.Circuits.Ata
         private const uint FileAttributeNormal = 0x00000080;
 
         private DriveInfo m_drive;
+        private volatile CdMonitor monitor;
+        private volatile bool trayOpen;
+        internal bool Locked;
+        internal string DriveName { get { return m_drive.Name; } }
+        internal bool StillMounted(CdLayout disc)
+        {
+            return monitor != null && !trayOpen && ReferenceEquals(monitor.Current, disc);
+        }
+        internal CdLayout Disc { get; private set; }
+        internal bool TrayOpen { get { return trayOpen; } }
+        internal bool Loading { get { return monitor != null && monitor.Loading; } }
+        internal bool Denied { get { return monitor != null && monitor.Denied; } }
         private FileStream m_stream;
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -62,6 +74,8 @@ namespace ZXMAK2.Hardware.Circuits.Ata
                 // device. TEST UNIT READY/REQUEST SENSE report the absence of
                 // media later, instead of making the device disappear.
                 m_drive = drive;
+                monitor = new CdMonitor(drive, true);
+                Disc = monitor.Current;
                 return true;
             }
             catch (Exception ex)
@@ -88,6 +102,9 @@ namespace ZXMAK2.Hardware.Circuits.Ata
             finally
             {
                 m_stream = null;
+                monitor = null;
+                Disc = null;
+                Locked = trayOpen = false;
                 m_drive = null;
             }
         }
@@ -101,35 +118,43 @@ namespace ZXMAK2.Hardware.Circuits.Ata
         {
             get
             {
-                try
-                {
-                    return m_drive != null && m_drive.IsReady && m_drive.TotalSize >= BlockSize;
-                }
-                catch
-                {
-                    return false;
-                }
+                var slot = monitor;
+                return !trayOpen && slot != null && slot.Current != null;
             }
+        }
+
+        // Only the emulation thread accepts a replacement. A worker cannot
+        // change a TOC halfway through an ATAPI response or close a data stream.
+        internal bool Observe()
+        {
+            var next = trayOpen || monitor == null ? null : monitor.Current;
+            if (ReferenceEquals(next, Disc)) return false;
+            CloseStream();
+            Disc = next;
+            return true;
+        }
+
+        internal void SetTray(bool open)
+        {
+            if (open == trayOpen) return;
+            trayOpen = open;
+            CloseStream();
+            Disc = null;
+            if (!open) monitor = new CdMonitor(m_drive, false);
         }
 
         public uint BlockCount
         {
-            get
-            {
-                try
-                {
-                    if (!IsMediaReady)
-                    {
-                        return 0;
-                    }
-                    var blocks = (ulong)m_drive.TotalSize / BlockSize;
-                    return blocks > UInt32.MaxValue ? UInt32.MaxValue : (uint)blocks;
-                }
-                catch
-                {
-                    return 0;
-                }
-            }
+            get { return Disc == null ? 0 : Disc.Blocks; }
+        }
+
+        internal static SafeFileHandle OpenRead(string drive)
+        {
+            if (new DriveInfo(drive).DriveType != DriveType.CDRom)
+                throw new IOException("Optical drive is no longer available");
+            return CreateFile(@"\\.\" + drive.Substring(0, 2), GenericRead,
+                FileShareRead | FileShareWrite, IntPtr.Zero, OpenExisting,
+                FileAttributeNormal, IntPtr.Zero);
         }
 
         public bool ReadBlock(uint lba, byte[] destination, int offset)
@@ -138,11 +163,11 @@ namespace ZXMAK2.Hardware.Circuits.Ata
             {
                 return false;
             }
-            if (!IsMediaReady)
+            if (Disc == null || !ReferenceEquals(Disc, monitor.Current))
             {
                 return false;
             }
-            if (lba >= BlockCount)
+            if (lba >= BlockCount || !Disc.Covers(lba, lba + 1, false))
             {
                 return false;
             }
@@ -226,15 +251,8 @@ namespace ZXMAK2.Hardware.Circuits.Ata
             }
             try
             {
-                var devicePath = @"\\.\" + m_drive.Name.Substring(0, 2);
-                var handle = CreateFile(
-                    devicePath,
-                    GenericRead,
-                    FileShareRead | FileShareWrite,
-                    IntPtr.Zero,
-                    OpenExisting,
-                    FileAttributeNormal,
-                    IntPtr.Zero);
+                var devicePath = m_drive.Name;
+                var handle = OpenRead(devicePath);
                 if (handle == null || handle.IsInvalid)
                 {
                     var error = Marshal.GetLastWin32Error();

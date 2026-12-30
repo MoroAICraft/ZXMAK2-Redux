@@ -14,7 +14,7 @@ namespace ZXMAK2
         static void Main(string[] args)
         {
             try { PortableBootstrap.Initialize(); Run(args); }
-            catch (Exception ex) { PortableBootstrap.ShowError(ex.Message); }
+            catch (Exception ex) { PortableBootstrap.ShowError(ex); }
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -52,7 +52,7 @@ namespace ZXMAK2
             catch (Exception ex)
             {
                 Logger.Error(ex);
-                PortableBootstrap.ShowError(ex.Message);
+                PortableBootstrap.ShowError(ex);
             }
             finally
             {

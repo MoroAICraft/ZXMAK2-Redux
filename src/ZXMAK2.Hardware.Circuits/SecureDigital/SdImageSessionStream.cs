@@ -55,6 +55,9 @@ namespace ZXMAK2.Hardware.Circuits.SecureDigital
         }
 
         public bool HasChanges { get { return m_changed.Count != 0; } }
+        // The journal fingerprint includes the portable path, size and last write.
+        // Pending sectors can change the FAT without changing the backing file.
+        public string SnapshotFingerprint { get { return HasChanges || m_applyStarted ? null : m_fingerprint; } }
         public bool IsSaveIncomplete { get { return m_applyStarted; } }
         public override bool CanRead { get { return true; } }
         public override bool CanSeek { get { return true; } }

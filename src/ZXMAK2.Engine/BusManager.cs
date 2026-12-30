@@ -27,8 +27,10 @@ namespace ZXMAK2.Engine
         // Device types cannot change while connected. Cache only interface
         // references/capabilities, never mutable clock rates or timing results.
         private ICpuRefreshClock m_cpuRefreshClock;
+        private IConditionalRefreshClock m_conditionalRefresh;
         private ICpuMemoryTiming m_cpuMemoryTiming;
         private ICpuPortTiming m_cpuPortTiming;
+        private IDirectionalPortTiming m_directedTiming;
         private bool m_hasCpuClockBusSync;
         private int m_lastCpuClockMultiplier = 1;
         private int m_lastMaxCpuClockMultiplier = 1;
@@ -40,6 +42,7 @@ namespace ZXMAK2.Engine
         private bool m_cpuMemoryReadSeen;
         private IUlaDevice m_ula;
         private IUlaFrameTiming m_ulaFrameTiming;
+        private IUlaCurrentFrame m_currentFrame;
         private IDebuggable m_debuggable;
         private List<BusDeviceBase> m_deviceList = new List<BusDeviceBase>();
         private readonly EventManager m_eventManager;
@@ -74,6 +77,7 @@ namespace ZXMAK2.Engine
             if (frame != null) frame.SetMasterVolume(MasterVolume);
         }
         public bool UseLegacyAudioMix { get; set; }
+        public bool IsConnected { get { return m_connected; } }
 
         public RzxHandler RzxHandler 
         {
@@ -101,6 +105,11 @@ namespace ZXMAK2.Engine
 
         public void Init(Spectrum spectrum, bool sandBox)
         {
+            Init(spectrum, sandBox, null);
+        }
+
+        public void Init(Spectrum spectrum, bool sandBox, XmlNode initialConfig)
+        {
             m_sandBox = sandBox;
             LoadManager = new LoadManager(spectrum);
             m_iconDescList = new IconDescriptor[0];
@@ -112,9 +121,14 @@ namespace ZXMAK2.Engine
             m_deviceList.Clear();
             m_eventManager.Clear();
 
-            var config = new MachinesConfig();
-            config.Load();
-            LoadConfigXml(config.GetDefaultConfig());
+            if (initialConfig != null)
+                LoadConfigXmlChecked(initialConfig);
+            else
+            {
+                var config = new MachinesConfig();
+                config.Load();
+                LoadConfigXml(config.GetDefaultConfig());
+            }
         }
 
         #region IBusManager
@@ -240,6 +254,7 @@ namespace ZXMAK2.Engine
                 {
                     m_ula = ula;
                     m_ulaFrameTiming = ula as IUlaFrameTiming;
+                    m_currentFrame = ula as IUlaCurrentFrame;
                 }
             }
             device.BusOrder = m_deviceList.Count;
@@ -258,6 +273,7 @@ namespace ZXMAK2.Engine
                 {
                     m_ula = null;
                     m_ulaFrameTiming = null;
+                    m_currentFrame = null;
                 }
             }
             m_deviceList.Remove(device);
@@ -269,6 +285,7 @@ namespace ZXMAK2.Engine
                 throw new InvalidOperationException("Cannot remove device from connected bus!");
             m_ula = null;
             m_ulaFrameTiming = null;
+            m_currentFrame = null;
             m_soundFrame = null;
 
             m_eventManager.Clear();
@@ -337,6 +354,7 @@ namespace ZXMAK2.Engine
             m_cpuRefreshClock = m_cpuClock as ICpuRefreshClock;
             m_cpuMemoryTiming = m_cpuClock as ICpuMemoryTiming;
             m_cpuPortTiming = m_cpuClock as ICpuPortTiming;
+            m_directedTiming = m_cpuPortTiming as IDirectionalPortTiming;
             m_hasCpuClockBusSync = m_cpuClock is ICpuClockBusSync;
             ConfigureCpuTimingHandlers();
             m_lastCpuClockMultiplier = 1;
@@ -345,6 +363,7 @@ namespace ZXMAK2.Engine
             m_cpuClockIntegralExtra = 0;
             m_cpuClockRemainder = 0;
             m_frameTactCount = m_ula.FrameTactCount;
+            m_fixedFrameOrigin = 0;
             foreach (var device in m_deviceList)
             {
                 device.ConfigChanged += Device_OnConfigChanged;
@@ -386,11 +405,38 @@ namespace ZXMAK2.Engine
                 MasterVolume,
                 sourceGains,
                 !UseLegacyAudioMix);
+            // TS-Conf retains its IDE profile while another device occupies
+            // that connector. Only the active transport returns a frame.
+            var transports = m_deviceList.OfType<IAuxiliaryPcm>().ToArray();
+            if (transports.Length != 0)
+                ((FrameSound)m_soundFrame).BindAuxiliaryWithGain(delegate(out int gain)
+                {
+                    gain = 100;
+                    foreach (var transport in transports)
+                    {
+                        var pcm = transport.CompletedPcm;
+                        if (pcm == null) continue;
+                        var adjustable = transport as IAuxiliaryPcmGain;
+                        if (adjustable != null) gain = adjustable.AuxiliaryGainPercent;
+                        return pcm;
+                    }
+                    return null;
+                });
             OnBusConnected();
             return success;
         }
 
         public void Disconnect()
+        {
+            DisconnectCore(false);
+        }
+
+        public void DisconnectChecked()
+        {
+            DisconnectCore(true);
+        }
+
+        private void DisconnectCore(bool strict)
         {
             if (!m_connected)
                 return;
@@ -399,6 +445,7 @@ namespace ZXMAK2.Engine
             m_cpuRefreshClock = null;
             m_cpuMemoryTiming = null;
             m_cpuPortTiming = null;
+            m_directedTiming = null;
             m_hasCpuClockBusSync = false;
             ConfigureCpuTimingHandlers();
             m_cpuClockRemainder = 0;
@@ -420,6 +467,7 @@ namespace ZXMAK2.Engine
                 if (jtag != null)
                     jtag.Detach();
             }
+            var errors = new List<Exception>();
             foreach (var device in m_deviceList)
             {
                 device.ConfigChanged -= Device_OnConfigChanged;
@@ -430,9 +478,12 @@ namespace ZXMAK2.Engine
                 catch (Exception ex)
                 {
                     Logger.Error(ex);
+                    errors.Add(ex);
                 }
             }
             m_eventManager.Clear();
+            if (strict && errors.Count != 0)
+                throw new AggregateException("Cannot save and disconnect the current machine.", errors);
         }
 
         private void OnBusConnected()
@@ -476,6 +527,24 @@ namespace ZXMAK2.Engine
         }
 
         private int m_frameTactCount;
+        private long m_fixedFrameOrigin;
+
+        private int GetFixedFrameOffset(long tact)
+        {
+            // The cache is always a non-negative multiple of the fixed
+            // period. Jumps, rewinds and negative debugger times keep %.
+            if (tact >= m_fixedFrameOrigin)
+            {
+                long offset = tact - m_fixedFrameOrigin;
+                if (offset < m_frameTactCount)
+                    return (int)offset;
+            }
+            int result = (int)(tact % m_frameTactCount);
+            if (tact >= 0)
+                m_fixedFrameOrigin = tact - result;
+            return result;
+        }
+
         public int GetFrameTact()
         {
             var timing = m_ulaFrameTiming;
@@ -526,10 +595,26 @@ namespace ZXMAK2.Engine
 
         public void ExecCycle()
         {
-            int frameTact = GetFrameTact();
+            int frameTact;
+            bool frameComplete;
             var timing = m_ulaFrameTiming;
-            if (timing != null ? timing.IsFrameComplete(m_cpu.Tact) :
-                frameTact < m_lastFrameTact)
+            var current = m_currentFrame;
+            if (current != null)
+            {
+                frameTact = current.GetCurrentFrameOffset(m_cpu.Tact);
+                frameComplete = frameTact < 0;
+            }
+            else if (timing == null)
+            {
+                frameTact = GetFixedFrameOffset(m_cpu.Tact);
+                frameComplete = frameTact < m_lastFrameTact;
+            }
+            else
+            {
+                frameTact = timing.GetFrameTact(m_cpu.Tact);
+                frameComplete = timing.IsFrameComplete(m_cpu.Tact);
+            }
+            if (frameComplete)
             {
                 OnEndFrame();
                 OnBeginFrame();
@@ -610,9 +695,19 @@ namespace ZXMAK2.Engine
             m_eventManager.InvalidateMemoryBuffer = m_hasCpuClockBusSync && m_cpuMemoryTiming != null
                 ? (Action)InvalidateCpuMemoryBuffer : null;
             m_eventManager.ApplyPortTiming = m_hasCpuClockBusSync && m_cpuPortTiming != null
-                ? (Action<ushort>)ApplyCpuPortTiming : null;
+                ? (Action<ushort, bool>)ApplyCpuPortTiming : null;
+            m_conditionalRefresh = m_cpuRefreshClock as IConditionalRefreshClock;
             m_cpu.REFRESH = m_hasCpuClockBusSync && m_cpuRefreshClock != null
-                ? (Action)RefreshCpuClock : null;
+                ? (m_conditionalRefresh != null ? (Action)RefreshIfPending : RefreshCpuClock) : null;
+        }
+
+        private void RefreshIfPending()
+        {
+            // With an exact divisor there is no rounding at T3. The next bus
+            // access (or end of instruction) accounts for the complete delta.
+            if (m_cpuClockBusActive && (m_cpuClockIntegralExtra < 0 ||
+                m_cpuClockRemainder != 0 || m_conditionalRefresh.RefreshPending))
+                RefreshCpuClock();
         }
 
         private void RefreshCpuClock()
@@ -665,12 +760,12 @@ namespace ZXMAK2.Engine
             m_cpuClockBusLastTact = m_cpu.Tact;
         }
 
-        private void ApplyCpuPortTiming(ushort address)
+        private void ApplyCpuPortTiming(ushort address, bool write)
         {
             var timing = m_cpuPortTiming;
             if (!m_cpuClockBusActive || timing == null)
                 return;
-            int delay = timing.GetPortWait(address);
+            int delay = m_directedTiming != null ? m_directedTiming.GetPortWait(address, write) : timing.GetPortWait(address);
             if (delay < 0)
                 throw new InvalidOperationException("Negative CPU port delay.");
             m_cpu.Tact += delay;
@@ -689,6 +784,10 @@ namespace ZXMAK2.Engine
             if (!m_cpuClockBusActive)
                 return;
             var elapsed = m_cpu.Tact - m_cpuClockBusLastTact;
+            // At M1 entry no raw clocks have elapsed. A nonzero remainder
+            // still follows the exact accumulator path below.
+            if (elapsed == 0 && m_cpuClockRemainder == 0)
+                return;
             if (elapsed < 0)
                 throw new InvalidOperationException("CPU clock moved backwards during an active bus cycle.");
             // Exact integral ratio, bounded delta: no 64-bit divide/multiply
@@ -750,6 +849,8 @@ namespace ZXMAK2.Engine
             set { m_machineFile = value; }
         }
 
+        public string ProfileId { get; private set; }
+
         public int FrameTactCount 
         { 
             get { return m_ulaFrameTiming != null ? m_ula.FrameTactCount : m_frameTactCount; }
@@ -771,6 +872,9 @@ namespace ZXMAK2.Engine
             Disconnect();
 
             Name = null;
+            ProfileId = GetAttrString(busNode, "profileId");
+            if (string.Equals(ProfileId, "TSConf", StringComparison.OrdinalIgnoreCase))
+                busNode = MachinesConfig.UpgradeTsDevices(busNode);
             if (busNode.Attributes["name"] != null)
             {
                 Name = busNode.Attributes["name"].InnerText;
@@ -935,6 +1039,16 @@ namespace ZXMAK2.Engine
 
         public void SaveConfigXml(XmlNode busNode)
         {
+            SaveConfigXmlCore(busNode, false);
+        }
+
+        public void SaveConfigXmlChecked(XmlNode busNode)
+        {
+            SaveConfigXmlCore(busNode, true);
+        }
+
+        private void SaveConfigXmlCore(XmlNode busNode, bool strict)
+        {
             //LogAgent.Debug("time begin BusManager.SaveConfig");
             if (!string.IsNullOrEmpty(Name))
             {
@@ -946,6 +1060,8 @@ namespace ZXMAK2.Engine
                 var el = (XmlElement)busNode;
                 el.SetAttribute("modelId", ModelId.ToString());
             }
+            if (!string.IsNullOrEmpty(ProfileId))
+                ((XmlElement)busNode).SetAttribute("profileId", ProfileId);
             if (MasterVolume != 100)
             {
                 var el = (XmlElement)busNode;
@@ -973,6 +1089,7 @@ namespace ZXMAK2.Engine
                 catch (Exception ex)
                 {
                     Logger.Error(ex);
+                    if (strict) throw;
                 }
             }
             //LogAgent.Debug("time end BusManager.SaveConfig");

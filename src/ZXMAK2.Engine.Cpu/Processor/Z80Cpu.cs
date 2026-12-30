@@ -130,18 +130,19 @@ namespace ZXMAK2.Engine.Cpu.Processor
 
         public void ExecCycle()
         {
-            byte cmd = 0;
+            // Keep the rare signal handler off the ordinary fetch path. A
+            // latched NMI must still be checked after every prefix.
+            if ((RST || NMI || _nmiPending || (INT && IFF1 && !BINT)) && ProcessSignals())
+                return;
+
+            byte cmd;
             if (XFX == CpuModeEx.None && FX == CpuModeIndex.None)
             {
-                if (ProcessSignals())
-                    return;
                 LPC = regs.PC;
                 cmd = RDMEM_M1(LPC);
             }
             else
             {
-                if (ProcessSignals())
-                    return;
                 cmd = RDMEM(regs.PC);
             }
             Tact += 2;
@@ -149,44 +150,37 @@ namespace ZXMAK2.Engine.Cpu.Processor
             // and the final indexed opcode are ordinary memory reads.
             if (!(XFX == CpuModeEx.Cb && FX != CpuModeIndex.None))
                 NotifyRefresh();
-            Tact += 1;
             regs.PC++;
+            if (XFX == CpuModeEx.Cb && FX != CpuModeIndex.None)
+            {
+                Tact++;
+                BINT = false;
+                int drel = (sbyte)cmd;
+                regs.MW = FX == CpuModeIndex.Ix ? (ushort)(regs.IX + drel) : (ushort)(regs.IY + drel);
+                cmd = RDMEM(regs.PC); Tact += 3;
+                RDNOMREQ(regs.PC); Tact++;
+                RDNOMREQ(regs.PC); Tact++;
+                regs.PC++;
+                _opcodesFxCb[cmd](cmd, regs.MW);
+                XFX = CpuModeEx.None;
+                FX = CpuModeIndex.None;
+                return;
+            }
+
+            // All remaining opcodes share the same end of M1. No bus
+            // callbacks occur between T3 and T4. Keep R bit 7 unchanged.
+            Tact += 2;
+            regs.R = (byte)(((regs.R + 1) & 0x7F) | (regs.R & 0x80));
+            RzxCounter++;
             if (XFX == CpuModeEx.Cb)
             {
                 BINT = false;
-                if (FX != CpuModeIndex.None)
-                {
-                    // elapsed T: 4, 4, 3
-                    // will be T: 4, 4, 3, 5
-                    int drel = (sbyte)cmd;
-
-                    regs.MW = FX == CpuModeIndex.Ix ? (ushort)(regs.IX + drel) : (ushort)(regs.IY + drel);
-                    cmd = RDMEM(regs.PC); Tact += 3;
-                    RDNOMREQ(regs.PC); Tact++;
-                    RDNOMREQ(regs.PC); Tact++;
-
-                    regs.PC++;
-                    _opcodesFxCb[cmd](cmd, regs.MW);
-                }
-                else
-                {
-                    //Refresh();
-                    regs.R = (byte)(((regs.R + 1) & 0x7F) | (regs.R & 0x80));
-                    Tact += 1;
-                    RzxCounter++;
-
-                    _opcodesCb[cmd](cmd);
-                }
+                _opcodesCb[cmd](cmd);
                 XFX = CpuModeEx.None;
                 FX = CpuModeIndex.None;
             }
             else if (XFX == CpuModeEx.Ed)
             {
-                //Refresh();
-                regs.R = (byte)(((regs.R + 1) & 0x7F) | (regs.R & 0x80));
-                Tact += 1;
-                RzxCounter++;
-
                 BINT = false;
                 var edop = _opcodesEd[cmd];
                 if (edop != null)
@@ -198,51 +192,26 @@ namespace ZXMAK2.Engine.Cpu.Processor
             }
             else if (cmd == 0xDD)
             {
-                //Refresh();
-                regs.R = (byte)(((regs.R + 1) & 0x7F) | (regs.R & 0x80));
-                Tact += 1;
-                RzxCounter++;
-
                 FX = CpuModeIndex.Ix;
                 BINT = true;
             }
             else if (cmd == 0xFD)
             {
-                //Refresh();
-                regs.R = (byte)(((regs.R + 1) & 0x7F) | (regs.R & 0x80));
-                Tact += 1;
-                RzxCounter++;
-
                 FX = CpuModeIndex.Iy;
                 BINT = true;
             }
             else if (cmd == 0xCB)
             {
-                //Refresh();
-                regs.R = (byte)(((regs.R + 1) & 0x7F) | (regs.R & 0x80));
-                Tact += 1;
-                RzxCounter++;
-
                 XFX = CpuModeEx.Cb;
                 BINT = true;
             }
             else if (cmd == 0xED)
             {
-                //Refresh();
-                regs.R = (byte)(((regs.R + 1) & 0x7F) | (regs.R & 0x80));
-                Tact += 1;
-                RzxCounter++;
-
                 XFX = CpuModeEx.Ed;
                 BINT = true;
             }
             else
             {
-                //Refresh();
-                regs.R = (byte)(((regs.R + 1) & 0x7F) | (regs.R & 0x80));
-                Tact += 1;
-                RzxCounter++;
-
                 BINT = false;
                 var opdo = FX == CpuModeIndex.None ? _opcodes[cmd] : _opcodesFx[cmd];
                 if (opdo != null)

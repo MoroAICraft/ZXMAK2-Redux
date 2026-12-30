@@ -132,7 +132,7 @@ namespace ZXMAK2.Hardware.Evo
             SetAvrVideoConfiguration((byte)(m_avrVideoConfiguration ^ change));
         }
 
-        private static readonly Key[] KeyboardKeys =
+        internal static readonly Key[] KeyboardKeys =
         {
             Key.Escape,
             Key.D1, Key.D2, Key.D3, Key.D4, Key.D5,
@@ -165,7 +165,7 @@ namespace ZXMAK2.Hardware.Evo
         };
 
         // Low byte is PS/2 Scan Code Set 2. Bit 8 means an E0 prefix.
-        private static readonly ushort[] KeyboardScanCodes =
+        internal static readonly ushort[] KeyboardScanCodes =
         {
             0x076,
             0x016, 0x01E, 0x026, 0x025, 0x02E,
@@ -331,12 +331,7 @@ namespace ZXMAK2.Hardware.Evo
             {
                 return;
             }
-            using (eepromFile = File.Open(m_fileName, FileMode.OpenOrCreate))
-            {
-                eepromFile.Write(eeprom, 0, eeprom.Length);
-                eepromFile.Flush();
-                eepromFile.Close();
-            }
+            PortablePaths.WriteAtomic(m_fileName, stream => stream.Write(eeprom, 0, eeprom.Length));
         }
 
         void Reset()

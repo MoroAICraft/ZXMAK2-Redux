@@ -30,7 +30,67 @@ namespace ZXMAK2.Hardware.Evo
         Opl3Ur4qbp,
     }
 
-    public class UlaPentEvo : UlaAtm450, IUlaFrameTiming, IUlaPlusDevice
+    // The two Evolution configurations share physical socket choices, not
+    // renderer state or an instance of a sound board.
+    public interface IEvoAudioSlots
+    {
+        PentEvoInternalSound InternalSound { get; set; }
+        PentEvoInternalSound OmniSoundPreviousMusic { get; set; }
+        int InternalSoundVolume { get; set; }
+        bool ZxBusSlot1Enabled { get; set; }
+        PentEvoZxBusDevice ZxBusSlot1Device { get; set; }
+        bool ZxBusSlot2Enabled { get; set; }
+        PentEvoZxBusDevice ZxBusSlot2Device { get; set; }
+    }
+
+    internal static class EvoAudioSlots
+    {
+        internal static void Load(IEvoAudioSlots slots, XmlNode itemNode)
+        {
+            slots.InternalSound = Utils.GetXmlAttributeAsEnum(
+                itemNode,
+                "internalSound",
+                slots.InternalSound);
+            slots.OmniSoundPreviousMusic = Utils.GetXmlAttributeAsEnum(
+                itemNode, "omniSoundPreviousMusic",
+                PentEvoInternalSound.None);
+            slots.InternalSoundVolume = Utils.GetXmlAttributeAsInt32(
+                itemNode,
+                "internalSoundVolume",
+                slots.InternalSoundVolume);
+            slots.ZxBusSlot1Enabled = Utils.GetXmlAttributeAsBool(
+                itemNode,
+                "zxBusSlot1Enabled",
+                slots.ZxBusSlot1Enabled);
+            slots.ZxBusSlot1Device = Utils.GetXmlAttributeAsEnum(
+                itemNode,
+                "zxBusSlot1Device",
+                slots.ZxBusSlot1Device);
+            slots.ZxBusSlot2Enabled = Utils.GetXmlAttributeAsBool(
+                itemNode,
+                "zxBusSlot2Enabled",
+                slots.ZxBusSlot2Enabled);
+            slots.ZxBusSlot2Device = Utils.GetXmlAttributeAsEnum(
+                itemNode,
+                "zxBusSlot2Device",
+                slots.ZxBusSlot2Device);
+        }
+
+        internal static void Save(IEvoAudioSlots slots, XmlNode itemNode)
+        {
+            Utils.SetXmlAttributeAsEnum(itemNode, "internalSound", slots.InternalSound);
+            Utils.SetXmlAttributeAsEnum(itemNode,
+                "omniSoundPreviousMusic", slots.OmniSoundPreviousMusic);
+            Utils.SetXmlAttribute(
+                itemNode, "internalSoundVolume", slots.InternalSoundVolume);
+            Utils.SetXmlAttribute(itemNode, "zxBusSlot1Enabled", slots.ZxBusSlot1Enabled);
+            Utils.SetXmlAttributeAsEnum(itemNode, "zxBusSlot1Device", slots.ZxBusSlot1Device);
+            Utils.SetXmlAttribute(itemNode, "zxBusSlot2Enabled", slots.ZxBusSlot2Enabled);
+            Utils.SetXmlAttributeAsEnum(itemNode, "zxBusSlot2Device", slots.ZxBusSlot2Device);
+        }
+    }
+
+    public class UlaPentEvo : UlaAtm450, IUlaCurrentFrame, IUlaPlusDevice, IEvoAudioSlots
     {
         private readonly byte[] m_ulaPlusRaw = new byte[64];
         private readonly uint[] m_ulaPlusColors = new uint[64];
@@ -258,6 +318,13 @@ namespace ZXMAK2.Hardware.Evo
             return elapsed < period ? (int)elapsed : (int)(elapsed % period);
         }
 
+        public int GetCurrentFrameOffset(long masterTact)
+        {
+            if (masterTact < 0) throw new ArgumentOutOfRangeException("masterTact");
+            long elapsed = masterTact - m_rasterOrigin;
+            return elapsed >= 0 && elapsed < ActiveRaster.FrameMasterTacts ? (int)elapsed : -1;
+        }
+
         public bool IsFrameComplete(long masterTact)
         {
             return masterTact < m_rasterOrigin ||
@@ -463,48 +530,14 @@ namespace ZXMAK2.Hardware.Evo
         {
             base.OnConfigLoad(itemNode);
             UlaPlusEnabled = Utils.GetXmlAttributeAsBool(itemNode, "ulaPlusEnabled", false);
-            InternalSound = Utils.GetXmlAttributeAsEnum(
-                itemNode,
-                "internalSound",
-                InternalSound);
-            OmniSoundPreviousMusic = Utils.GetXmlAttributeAsEnum(
-                itemNode, "omniSoundPreviousMusic",
-                PentEvoInternalSound.None);
-            InternalSoundVolume = Utils.GetXmlAttributeAsInt32(
-                itemNode,
-                "internalSoundVolume",
-                InternalSoundVolume);
-            ZxBusSlot1Enabled = Utils.GetXmlAttributeAsBool(
-                itemNode,
-                "zxBusSlot1Enabled",
-                ZxBusSlot1Enabled);
-            ZxBusSlot1Device = Utils.GetXmlAttributeAsEnum(
-                itemNode,
-                "zxBusSlot1Device",
-                ZxBusSlot1Device);
-            ZxBusSlot2Enabled = Utils.GetXmlAttributeAsBool(
-                itemNode,
-                "zxBusSlot2Enabled",
-                ZxBusSlot2Enabled);
-            ZxBusSlot2Device = Utils.GetXmlAttributeAsEnum(
-                itemNode,
-                "zxBusSlot2Device",
-                ZxBusSlot2Device);
+            EvoAudioSlots.Load(this, itemNode);
         }
 
         protected override void OnConfigSave(XmlNode itemNode)
         {
             base.OnConfigSave(itemNode);
             Utils.SetXmlAttribute(itemNode, "ulaPlusEnabled", UlaPlusEnabled);
-            Utils.SetXmlAttributeAsEnum(itemNode, "internalSound", InternalSound);
-            Utils.SetXmlAttributeAsEnum(itemNode,
-                "omniSoundPreviousMusic", OmniSoundPreviousMusic);
-            Utils.SetXmlAttribute(
-                itemNode, "internalSoundVolume", InternalSoundVolume);
-            Utils.SetXmlAttribute(itemNode, "zxBusSlot1Enabled", ZxBusSlot1Enabled);
-            Utils.SetXmlAttributeAsEnum(itemNode, "zxBusSlot1Device", ZxBusSlot1Device);
-            Utils.SetXmlAttribute(itemNode, "zxBusSlot2Enabled", ZxBusSlot2Enabled);
-            Utils.SetXmlAttributeAsEnum(itemNode, "zxBusSlot2Device", ZxBusSlot2Device);
+            EvoAudioSlots.Save(this, itemNode);
         }
 
         /// <summary>

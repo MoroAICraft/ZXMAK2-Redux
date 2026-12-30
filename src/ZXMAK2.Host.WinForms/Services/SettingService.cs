@@ -122,6 +122,12 @@ namespace ZXMAK2.Host.WinForms.Services
             set { SetValue("RenderVideoFilter", value); }
         }
 
+        public bool RenderPixelScaling
+        {
+            get { return GetValue("RenderPixelScaling", false); }
+            set { SetValue("RenderPixelScaling", value); }
+        }
+
         public bool RenderSmooth
         {
             get { return GetValue("RenderSmoothing", false); }

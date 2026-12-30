@@ -19,10 +19,12 @@
  */
 using System;
 using System.Linq;
+using System.Diagnostics;
 using System.Collections.Concurrent;
 using System.Drawing;
 using ZXMAK2.Host.Interfaces;
 using ZXMAK2.Host.Entities;
+using ZXMAK2.Host.Services;
 using ZXMAK2.Host.WinForms.Controls;
 using ZXMAK2.Host.WinForms.Tools;
 using ZXMAK2.Host.Presentation.Interfaces;
@@ -49,13 +51,30 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
         private readonly ConcurrentQueue<IFrameVideo> _updateQueue = new ConcurrentQueue<IFrameVideo>();
         private IFrameVideo _lastVideoData;
         private int[] _lastBuffer = new int[0];    // noflick
+        private Size _historySize;
+        private Rectangle _historyArea;
+        private float _historyRatio;
+        private bool _newImage;
 
 
         private Size _frameSize;
         private SizeF _frameSizeNormalized;
-        private int _textureStride;
-        private int _textureMaskTvStride;
+        private bool _uploadPending;
+        private sealed class BufferedFrame : FrameVideo
+        {
+            public long Arrived;
+            public BufferedFrame() : base(1, 1, 1) { }
+            public BufferedFrame(IFrameVideo frame)
+                : base(frame.Size, frame.Ratio, frame.ActiveArea) { }
+        }
 
+        private int _scans;
+        private long _lastUpload;
+        private int _lastRefresh;
+        private long _lateAt, _alignUntil;
+
+        private readonly PixelScaling _scaling = new PixelScaling();
+        private int _textureEdge;
         private D3DXSprite _sprite;
         private D3DXSprite _spriteTv;
         private Direct3DTexture9 _texture0;
@@ -69,9 +88,8 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
         public VideoRenderer(AllocatorPresenter allocator)
             : base(allocator)
         {
-            _updateQueue.Enqueue(new FrameVideo(1, 1, 1));
-            _updateQueue.Enqueue(new FrameVideo(1, 1, 1));
-            _updateQueue.Enqueue(new FrameVideo(1, 1, 1));
+            for (int i = 0; i < 3; i++)
+                _updateQueue.Enqueue(new BufferedFrame());
         }
 
         #endregion .ctor
@@ -89,6 +107,7 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
         protected override void UnloadSynchronized()
         {
             base.UnloadSynchronized();
+            _scaling.Dispose();
             if (_texture0 != null)
             {
                 _texture0.Dispose();
@@ -115,13 +134,21 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
         {
             base.RenderSynchronized(width, height);
             IFrameVideo videoData;
-            if (_showQueue.TryDequeue(out videoData))
+            if (TakeNext(out videoData))
             {
+                long now = Stopwatch.GetTimestamp();
+                int hz = Allocator.RefreshRate;
+                ObserveTiming(videoData as BufferedFrame, hz, now);
+                _scans = 1;
+                _lastRefresh = hz;
+                _lastUpload = now;
                 if (_lastVideoData != null)
                 {
                     _updateQueue.Enqueue(_lastVideoData);
                 }
                 _lastVideoData = videoData;
+                _newImage = true;
+                _uploadPending = true;
             }
             videoData = _lastVideoData;
             if (videoData == null)
@@ -130,14 +157,22 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
             }
             if (_frameSize != videoData.Size || _texture0 == null)
             {
+                _uploadPending = true;
                 UpdateTextureSize(videoData.Size);
             }
             var sourceRect = NoBorder ? videoData.ActiveArea : new Rectangle(Point.Empty, _frameSize);
             _frameSizeNormalized = new SizeF(sourceRect.Width, sourceRect.Height * videoData.Ratio);
-            UpdateTextureData(videoData);
+            // Present may run faster than the emulated machine. A managed
+            // texture retains its contents until replaced or recreated.
+            // Keep drawing sprites and overlays on every presentation.
+            if (_uploadPending)
+            {
+                UpdateTextureData(videoData);
+                _uploadPending = false;
+            }
 
             var size = new Size(width, height);
-            var dstRect = ScaleHelper.GetDestinationRect(ScaleMode, size, _frameSizeNormalized);
+            var dstRect = ScaleHelper.GetVideoRect(ScaleMode, size, _frameSizeNormalized, PixelScalingEnabled);
             RenderSprite(_sprite, _texture0, sourceRect, dstRect, AntiAlias);
             if (MimicTv)
             {
@@ -155,6 +190,8 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
 
         #region Public
 
+        internal volatile bool PixelScalingEnabled;
+        internal string ScalingStatus { get { return _scaling.State; } }
         public bool AntiAlias { get; set; }
         public bool MimicTv { get; set; }
         public ScaleMode ScaleMode { get; set; }
@@ -163,29 +200,155 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
 
         public void Update(IFrameVideo videoData)
         {
-            IFrameVideo clone;
-            if (!_updateQueue.TryDequeue(out clone))
+            UpdateClocked(videoData, false);
+        }
+
+        // Called on the presentation thread, after a successful D3D Present.
+        internal bool CompletePresent()
+        {
+            if (PixelScalingEnabled) _scaling.Presented(Stopwatch.GetTimestamp(), Allocator.RefreshRate);
+            bool changed = _newImage;
+            _newImage = false;
+            return changed;
+        }
+
+        private bool TakeNext(out IFrameVideo next)
+        {
+            // Protect RepeatScan's peek from reuse of that pending buffer.
+            // Neither texture upload nor Present is inside this critical section.
+            lock (_showQueue)
             {
-                return;
+                next = null;
+                return !RepeatScan() && _showQueue.TryDequeue(out next);
             }
-            if (clone.Size != videoData.Size ||
+        }
+
+        internal void UpdateClocked(IFrameVideo videoData, bool soundSync)
+        {
+            Enqueue(videoData, soundSync, false);
+        }
+
+        internal void Refresh(IFrameVideo videoData)
+        {
+            Enqueue(videoData, false, true);
+        }
+
+        private IFrameVideo ReserveBuffer(bool replaceOldest, bool refresh)
+        {
+            IFrameVideo buffer;
+            if (!refresh && _updateQueue.TryDequeue(out buffer)) return buffer;
+            buffer = null;
+            if (refresh || replaceOldest)
+            {
+                lock (_showQueue)
+                {
+                    if (refresh)
+                    {
+                        // This may be the only frame sent while paused.
+                        while (_showQueue.TryDequeue(out buffer)) _updateQueue.Enqueue(buffer);
+                    }
+                    if (_updateQueue.TryDequeue(out buffer)) return buffer;
+                    // Reuse only an unpresented frame. The consumer owns the
+                    // displayed image until it hands it back to _updateQueue.
+                    _showQueue.TryDequeue(out buffer);
+                }
+            }
+            var diagnostic = AudioDiagnostics.Current;
+            if (diagnostic != null) diagnostic.Add(DiagnosticMetric.VideoQueueDrops);
+            return buffer;
+        }
+
+        private void Enqueue(IFrameVideo videoData, bool soundSync, bool refresh)
+        {
+            var source = videoData as FrameVideo;
+            int rate = soundSync && source != null ? source.CadenceHz : 0;
+            var clone = ReserveBuffer(rate > 0, refresh);
+            if (clone == null) return;
+            var buffered = clone as BufferedFrame;
+            if (buffered == null || clone.Size != videoData.Size ||
                 clone.Ratio != videoData.Ratio ||
                 clone.ActiveArea != videoData.ActiveArea)
             {
-                clone = new FrameVideo(videoData.Size, videoData.Ratio, videoData.ActiveArea);
+                clone = buffered = new BufferedFrame(videoData);
             }
-            Array.Copy(
-                videoData.Buffer, 
-                clone.Buffer, 
-                clone.Buffer.Length);
             if (VideoFilter == VideoFilter.NoFlick)
             {
-                FilterNoFlick(
-                    clone.Buffer, 
-                    clone.Size.Width, 
-                    clone.Size.Height);
+                // A resolution change (for example VDAC4 FT -> Evo) also
+                // changes the scanline pitch. Start a new history at full gain.
+                if (_historySize != videoData.Size || _historyArea != videoData.ActiveArea ||
+                    _historyRatio != videoData.Ratio)
+                {
+                    if (_lastBuffer.Length < clone.Buffer.Length)
+                        _lastBuffer = new int[clone.Buffer.Length];
+                    Array.Copy(videoData.Buffer, _lastBuffer, clone.Buffer.Length);
+                    _historySize = videoData.Size;
+                    _historyArea = videoData.ActiveArea;
+                    _historyRatio = videoData.Ratio;
+                }
+                FilterNoFlick(videoData.Buffer, clone.Buffer);
             }
+            else
+            {
+                _historySize = Size.Empty;
+                Array.Copy(videoData.Buffer, clone.Buffer, clone.Buffer.Length);
+            }
+            buffered.CadenceHz = rate;
+            if (buffered.CadenceHz > 0) buffered.Arrived = Stopwatch.GetTimestamp();
             _showQueue.Enqueue(clone);
+        }
+
+        // An isolated late wakeup must not change the phase of a smooth
+        // stream. Observe timing on the consumer only. Two late arrivals or
+        // deliveries in a quarter second enable brief scan alignment.
+        private void ObserveTiming(BufferedFrame frame, int hz, long now)
+        {
+            var previous = _lastVideoData as BufferedFrame;
+            int rate = frame == null ? 0 : frame.CadenceHz;
+            if (rate <= 0 || hz != _lastRefresh || hz / rate < 2 || hz % rate != 0 ||
+                previous == null || previous.CadenceHz != rate || _texture0 == null ||
+                frame.Size != previous.Size || frame.Ratio != previous.Ratio ||
+                frame.ActiveArea != previous.ActiveArea)
+            {
+                _lateAt = _alignUntil = 0;
+                return;
+            }
+
+            long period = Stopwatch.Frequency / rate;
+            long gap = Math.Max(frame.Arrived - previous.Arrived, now - _lastUpload);
+            if (gap > 2 * period)
+            {
+                _lateAt = _alignUntil = 0;
+                return;
+            }
+            if (gap <= period + Stopwatch.Frequency / (2L * hz)) return;
+            long window = Stopwatch.Frequency / 4;
+            if (_lateAt != 0 && now - _lateAt <= window) _alignUntil = now + window;
+            _lateAt = now;
+        }
+
+        // At e.g. 100 Hz, a frame arriving just before a scan instead of
+        // just after it can create a 1/3 pattern. Reuse the current texture
+        // for its remaining scan(s) only while audio sets the guest clock.
+        // Never block the producer, skip a FIFO entry or hold up a backlog.
+        private bool RepeatScan()
+        {
+            var current = _lastVideoData as FrameVideo;
+            int rate = current == null ? 0 : current.CadenceHz;
+            int hz = Allocator.RefreshRate;
+            if (_alignUntil == 0 || rate <= 0 || _texture0 == null || hz != _lastRefresh ||
+                hz / rate < 2 || hz % rate != 0 || _scans >= hz / rate) return false;
+            ++_scans;
+            IFrameVideo next;
+            if (!_showQueue.TryPeek(out next) || _updateQueue.IsEmpty) return false;
+            var buffered = next as BufferedFrame;
+            if (buffered == null || buffered.CadenceHz != rate || buffered.Size != current.Size ||
+                buffered.ActiveArea != current.ActiveArea || buffered.Ratio != current.Ratio) return false;
+            // Only wait if the new frame is less than one scan old. A delayed
+            // Present must not shift all subsequent frames back by a scan.
+            long now = Stopwatch.GetTimestamp();
+            long halfScan = Stopwatch.Frequency / (2L * hz);
+            return now < _alignUntil && now - buffered.Arrived < 2 * halfScan &&
+                now - _lastUpload < Stopwatch.Frequency / rate - halfScan;
         }
 
         #endregion Public
@@ -203,13 +366,27 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
             sprite.Begin(D3DXSPRITEFLAG.NONE);
             try
             {
+                if (sprite == _sprite)
+                {
+                    if (PixelScalingEnabled)
+                    {
+                        antiAlias = _scaling.Apply(Allocator.Device, _textureEdge, srcRect, dstRect);
+                        if (antiAlias)
+                        {
+                            const int linear = (int)D3DTEXTUREFILTERTYPE.D3DTEXF_LINEAR;
+                            Allocator.Device.SetSamplerState(0, D3DSAMPLERSTATETYPE.D3DSAMP_MINFILTER, linear);
+                            Allocator.Device.SetSamplerState(0, D3DSAMPLERSTATETYPE.D3DSAMP_MAGFILTER, linear);
+                        }
+                    }
+                    else _scaling.Disable();
+                }
                 if (!antiAlias)
                 {
                     Allocator.Device.SetSamplerState(0, D3DSAMPLERSTATETYPE.D3DSAMP_MINFILTER, (int)D3DTEXTUREFILTERTYPE.D3DTEXF_POINT);
                     Allocator.Device.SetSamplerState(0, D3DSAMPLERSTATETYPE.D3DSAMP_MAGFILTER, (int)D3DTEXTUREFILTERTYPE.D3DTEXF_POINT);
                     Allocator.Device.SetSamplerState(0, D3DSAMPLERSTATETYPE.D3DSAMP_MIPFILTER, (int)D3DTEXTUREFILTERTYPE.D3DTEXF_POINT);
                 }
-            D3DXHelper.Draw2D(sprite, texture, dstRect, srcRect);
+                D3DXHelper.Draw2D(sprite, texture, dstRect, srcRect);
             }
             finally
             {
@@ -233,6 +410,7 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
             _frameSize = size;
             var maxSize = Math.Max(size.Width, size.Height);
             var potSize = ScaleHelper.GetPotSize(maxSize);
+            _textureEdge = potSize;
             _texture0 = Allocator.Device.CreateTexture(
                 potSize,
                 potSize,
@@ -240,7 +418,6 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
                 D3DUSAGE.NONE, 
                 D3DFORMAT.D3DFMT_X8R8G8B8,
                 D3DPOOL.D3DPOOL_MANAGED);
-            _textureStride = potSize;
 
             var maskSizeTv = new Size(size.Width, size.Height * MimicTvRatio);
             var maxSizeTv = Math.Max(maskSizeTv.Width, maskSizeTv.Height);
@@ -252,29 +429,36 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
                 D3DUSAGE.NONE, 
                 D3DFORMAT.D3DFMT_A8R8G8B8, 
                 D3DPOOL.D3DPOOL_MANAGED);
-            _textureMaskTvStride = potSizeTv;
             var lockRect = _textureMaskTv.LockRectangle(0, D3DLOCK.NONE);
             try
             {
-                var pixelColor = 0;
-                var gapColor = MimicTvAlpha << 24;
-                unsafe
-                {
-                    var pdst = (int*)lockRect.pBits;
-                    for (var y = 0; y < maskSizeTv.Height; y++)
-                    {
-                        pdst += potSizeTv;
-                        var color = (y % MimicTvRatio) != (MimicTvRatio - 1) ? pixelColor : gapColor;
-                        for (var x = 0; x < maskSizeTv.Width; x++)
-                        {
-                            pdst[x] = color;
-                        }
-                    }
-                }
+                FillTvMask(lockRect, maskSizeTv);
             }
             finally
             {
                 _textureMaskTv.UnlockRectangle(0);
+            }
+        }
+
+        private static int PixelStride(D3DLOCKED_RECT rect, int width)
+        {
+            if (rect.pBits == IntPtr.Zero || (rect.Pitch & 3) != 0 || rect.Pitch / 4 < width)
+                throw new InvalidOperationException("Invalid 32-bit texture layout.");
+            return rect.Pitch / 4;
+        }
+
+        private static unsafe void FillTvMask(D3DLOCKED_RECT rect, Size size)
+        {
+            int stride = PixelStride(rect, size.Width);
+            int* row = (int*)rect.pBits;
+            for (int y = 0; y < size.Height; y++)
+            {
+                // Keep the existing visible gap positions (4, 8, ...).
+                // Explicitly initialize row 0 and never write row Height.
+                int color = y != 0 && y % MimicTvRatio == 0 ? MimicTvAlpha << 24 : 0;
+                for (int x = 0; x < size.Width; x++)
+                    row[x] = color;
+                row += stride;
             }
         }
 
@@ -296,7 +480,7 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
                             srcPtr,
                             _frameSize.Width,
                             _frameSize.Height,
-                            _textureStride);
+                            PixelStride(lockRect, _frameSize.Width));
                     }
                 }
             }
@@ -306,39 +490,22 @@ namespace ZXMAK2.Host.WinForms.Mdx.Renderers
             }
         }
 
-        private void FilterNoFlick(
-            int[] buffer,
-            int width,
-            int height)
+        private void FilterNoFlick(int[] source, int[] destination)
         {
-            var size = height * width;
-            if (_lastBuffer.Length < size)
+            int size = destination.Length;
+
+            // floor((a+b)/2) = (a & b) + ((a ^ b) >> 1). Mask the low
+            // bit of each byte before shifting so RGB channels never mix.
+            // History always holds the unfiltered preceding accepted frame.
+            const int alpha = unchecked((int)0xFF000000);
+            var history = _lastBuffer;
+            for (int i = 0; i < size; i++)
             {
-                _lastBuffer = new int[size];
-            }
-            unsafe
-            {
-                fixed (int* pSrcBuffer1 = buffer)
-                fixed (int* pSrcBuffer2 = _lastBuffer)
-                {
-                    var pSrcArray1 = pSrcBuffer1;
-                    var pSrcArray2 = pSrcBuffer2;
-                    for (var y = 0; y < height; y++)
-                    {
-                        for (var i = 0; i < width; i++)
-                        {
-                            var src1 = pSrcArray1[i];
-                            var src2 = pSrcArray2[i];
-                            var r1 = (((src1 >> 16) & 0xFF) + ((src2 >> 16) & 0xFF)) / 2;
-                            var g1 = (((src1 >> 8) & 0xFF) + ((src2 >> 8) & 0xFF)) / 2;
-                            var b1 = (((src1 >> 0) & 0xFF) + ((src2 >> 0) & 0xFF)) / 2;
-                            pSrcArray2[i] = src1;
-                            pSrcArray1[i] = -16777216 | (r1 << 16) | (g1 << 8) | b1;
-                        }
-                        pSrcArray1 += width;
-                        pSrcArray2 += width;
-                    }
-                }
+                int current = source[i];
+                int prior = history[i];
+                history[i] = current;
+                destination[i] = alpha | ((current & prior & 0x00FFFFFF)
+                    + (((current ^ prior) & 0x00FEFEFE) >> 1));
             }
         }
 

@@ -34,6 +34,8 @@ namespace ZXMAK2.Hardware.Evo
         private const long MasterClock = 120000000L;
         private const long MasterTicksPerFrame = MasterClock / 50;
         private const long MasterTicksPerDac = MasterClock / 37500;
+        // GSCFG0 bits 5:4 select 24, 12, 20 or 10 MHz.
+        private static readonly int[] CpuDivisors = { 5, 10, 6, 12 };
         private const int OutputGainNumerator = 3;
         private const int OutputGainDenominator = 2;
         private const int Mp3GainNumerator = 7;
@@ -49,7 +51,7 @@ namespace ZXMAK2.Hardware.Evo
         private readonly object m_sdSync = new object();
 
         private CpuUnit m_cpu;
-        private MemoryPentEvo m_hostMemory;
+        private MemoryBase m_hostMemory;
         private SdCard m_sdCard;
         private NeoGsVs10xx m_codec;
         private bool m_sandbox;
@@ -74,6 +76,8 @@ namespace ZXMAK2.Hardware.Evo
         private bool m_romLoaded;
         private bool m_frameStarted;
         private long m_boardMaster;
+        private long m_segmentEnd;
+        private long m_hostDeadline;
         private long m_frameMasterStart;
         private long m_nextDacMaster;
         private long m_nmiReleaseMaster;
@@ -196,7 +200,7 @@ namespace ZXMAK2.Hardware.Evo
         {
             base.BusInit(bmgr);
             m_sandbox = bmgr.IsSandbox;
-            m_hostMemory = bmgr.FindDevice<MemoryPentEvo>();
+            m_hostMemory = (MemoryBase)bmgr.FindDevice<MemoryPentEvo>() ?? bmgr.FindDevice<TsConf.MemoryTsConf>();
             m_openSdCommand = new NeoGsSdCommand(
                 OpenSdCommandExecute,
                 SdCommandCanExecute,
@@ -488,23 +492,31 @@ namespace ZXMAK2.Hardware.Evo
 
         private void ExecuteTo(long targetMaster)
         {
+            var cpu = m_cpu;
+            m_hostDeadline = targetMaster;
             ProcessTimedAudio(targetMaster);
             while (m_boardMaster < targetMaster)
             {
                 var segmentEnd = Math.Min(
                     targetMaster,
                     Math.Min(m_nextDacMaster, m_nextMp3Master));
+                m_segmentEnd = segmentEnd;
                 while (m_boardMaster < segmentEnd)
                 {
-                    UpdateCpuSignals();
-                    var ticksPerTact = GetMasterTicksPerCpuTact();
-                    var before = m_cpu.Tact;
-                    m_cpu.ExecCycle();
-                    var elapsed = m_cpu.Tact - before;
-                    if (elapsed < 1)
-                        elapsed = 1;
-                    m_boardMaster += elapsed * ticksPerTact;
-                    ProcessPeripheralDma();
+                    // Interrupt sources update INT on every change. Only NMI
+                    // has a release deadline between two timer ticks.
+                    if (m_nmiReleaseMaster != 0)
+                        UpdateCpuSignals();
+                    // OUT can change the divider or start a DMA. Sample the
+                    // clock before the cycle and the DMA enables afterwards.
+                    int ticksPerTact = GetMasterTicksPerCpuTact();
+                    long before = cpu.Tact;
+                    cpu.ExecCycle();
+                    // One local Z80 cycle, with no external wait callbacks.
+                    int elapsed = (int)(cpu.Tact - before);
+                    m_boardMaster += (elapsed > 0 ? elapsed : 1) * ticksPerTact;
+                    if (m_dmaEnabled[2] || m_dmaEnabled[3])
+                        ProcessPeripheralDma();
                 }
                 ProcessTimedAudio(targetMaster);
             }
@@ -524,7 +536,8 @@ namespace ZXMAK2.Hardware.Evo
             {
                 m_dacTickCount++;
                 var divider = GetTimerDivider();
-                if ((m_dacTickCount % divider) == 0)
+                // Every hardware timer divider is a power of two.
+                if ((m_dacTickCount & (divider - 1)) == 0)
                     m_interruptRequest |= 0x01;
                 UpdateInterruptLine();
                 UpdateBoardDac(m_nextDacMaster);
@@ -534,7 +547,10 @@ namespace ZXMAK2.Hardware.Evo
 
         private void ProcessMp3Ticks(long targetMaster)
         {
-            var sampleRate = m_codec == null ? 0 : m_codec.SampleRate;
+            // While /RESET is asserted the decoder is stopped and its rate
+            // is zero. Avoid locking it on each ZX status poll in this state.
+            var sampleRate = (m_serialControl & 0x04) == 0 || m_codec == null
+                ? 0 : m_codec.SampleRate;
             if (sampleRate != m_activeMp3SampleRate)
             {
                 m_activeMp3SampleRate = sampleRate;
@@ -679,6 +695,74 @@ namespace ZXMAK2.Hardware.Evo
             m_ram[ramAddress] = value;
         }
 
+        // At an IN A,(4) boundary, a complete pass through either wait loop
+        // below returns to the same IN with the same AF, PC, LPC and MEMPTR.
+        // Count only passes which fit before the next observable event.
+        // The current IN still completes normally (11 T including its fetch).
+        private void BatchStatusWait()
+        {
+            var cpu = m_cpu;
+            if (cpu == null || cpu.IFF1 || cpu.NMI || m_nmiReleaseMaster != 0 ||
+                cpu.RST || cpu.HALTED || cpu.REFRESH != null || cpu.BINT ||
+                cpu.FX != 0 || cpu.XFX != 0 ||
+                m_dmaEnabled[0] || m_dmaEnabled[1] ||
+                m_dmaEnabled[2] || m_dmaEnabled[3])
+                return;
+
+            var regs = cpu.regs;
+            int pc = cpu.LPC;
+            if (pc > 0x3FF5 || regs.PC != pc + 2 || regs.A != 0)
+                return;
+            int ticks = GetMasterTicksPerCpuTact();
+            // With interrupts masked and DMA off, these loops cannot observe
+            // a DAC tick or change its inputs. The first cycle crossing the
+            // segment boundary returns to ProcessTimedAudio, which emits ALL
+            // ticks at their original timestamps and latches INT before the
+            // next instruction. Never cross a host access, or a segment if
+            // the asynchronous decoder is out of reset or still draining.
+            long deadline = (m_serialControl & 4) == 0 && m_activeMp3SampleRate == 0
+                ? m_hostDeadline : m_segmentEnd;
+            long remaining = deadline - m_boardMaster;
+            if (remaining < 38 * ticks || remaining > MasterTicksPerFrame)
+                return;
+
+            // Recheck the mapped bytes on every entry, including RAM code.
+            // Neither fetches nor data reads may touch the DAC window.
+            bool rom = (m_config & 1) == 0;
+            var code = rom ? m_rom : m_ram;
+            int a = (rom ? m_page[0] & 31 : m_page[0]) * PageSize + pc;
+            if (code[a] != 0xDB || code[a + 1] != 4)
+                return;
+            int period, fetches;
+            if (regs.F == 0x54 && code[a + 2] == 0xA0 &&
+                code[a + 3] == 0x28 && code[a + 4] == 0xFB)
+            {
+                // IN A,(4) / AND B / JR Z,loop
+                period = 27;
+                fetches = 3;
+            }
+            else if (regs.F == 0x44 && code[a + 2] == 0x0F &&
+                code[a + 3] == 0x38 && code[a + 5] == 0x3A &&
+                code[a + 8] == 0xB7 && code[a + 9] == 0x28 && code[a + 10] == 0xF5)
+            {
+                // IN A,(4) / RRCA / JR C,exit / LD A,(nn) / OR A / JR Z,loop
+                int ptr = code[a + 6] | (code[a + 7] << 8);
+                if (ptr < 0x4000 || ptr >= 0x6000 ||
+                    m_ram[m_page[1] * PageSize + ptr - 0x4000] != 0)
+                    return;
+                period = 51;
+                fetches = 6;
+            }
+            else
+                return;
+
+            int passes = ((int)remaining - 11 * ticks) / (period * ticks);
+            int m1 = passes * fetches;
+            cpu.Tact += passes * period;
+            cpu.RzxCounter += m1;
+            regs.R = (byte)((regs.R & 0x80) | ((regs.R + m1) & 0x7F));
+        }
+
         private byte ReadPort(ushort address)
         {
             switch (address & 0x3F)
@@ -691,6 +775,8 @@ namespace ZXMAK2.Hardware.Evo
                 case 0x03:
                     return 0xFF;
                 case 0x04:
+                    if (m_status == 0 && address == 4)
+                        BatchStatusWait();
                     return m_status;
                 case 0x05:
                     m_status &= 0xFE;
@@ -1105,7 +1191,8 @@ namespace ZXMAK2.Hardware.Evo
             m_cpu.RESET = Dummy;
             m_cpu.NMIACK_M1 = NmiAcknowledge;
             m_cpu.INTACK_M1 = InterruptAcknowledge;
-            m_cpu.REFRESH = Dummy;
+            // This local bus has no refresh listener. CpuUnit still advances R.
+            m_cpu.REFRESH = null;
             m_cpu.RDNOMREQ = DummyAddress;
             m_cpu.WRNOMREQ = DummyAddress;
             m_cpu.SCANSIG = Dummy;
@@ -1194,17 +1281,7 @@ namespace ZXMAK2.Hardware.Evo
 
         private int GetMasterTicksPerCpuTact()
         {
-            switch (m_config & 0x30)
-            {
-                case 0x30:
-                    return 12;
-                case 0x10:
-                    return 10;
-                case 0x20:
-                    return 6;
-                default:
-                    return 5;
-            }
+            return CpuDivisors[(m_config >> 4) & 3];
         }
 
         private int GetTimerDivider()

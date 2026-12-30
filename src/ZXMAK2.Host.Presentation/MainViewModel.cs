@@ -128,7 +128,7 @@ namespace ZXMAK2.Host.Presentation
             if (m_vm == null) return result;
             var bus = m_vm.Bus as BusManager;
             if (bus == null) return result;
-            result["Machine.ModelId"] = bus.ModelId.ToString();
+            result["Machine.ModelId"] = BaseConfMedia.IsTsConf(m_vm.Spectrum) ? "TSConf" : bus.ModelId.ToString();
             result["Machine.SampleRate"] = bus.SampleRate.ToString(CultureInfo.InvariantCulture);
             result["Machine.MasterVolume"] = bus.MasterVolume.ToString(CultureInfo.InvariantCulture);
             result["Machine.LegacyMix"] = bus.UseLegacyAudioMix.ToString();
@@ -272,6 +272,10 @@ namespace ZXMAK2.Host.Presentation
                     var beta = m_vm.Bus.FindDevices<IBetaDiskDevice>().FirstOrDefault();
                     if (beta == null || index < 0 || index > 3)
                         return MediaState.Unavailable;
+                    var visibility = beta as IHostFloppyVisibility;
+                    if (visibility != null && BaseConfMedia.IsTsConf(m_vm.Spectrum) &&
+                        !visibility.IsHostDriveVisible(index))
+                        return MediaState.GuestControlled;
                     return beta.IsDriveMounted(index)
                         ? MediaState.Mounted
                         : MediaState.Empty;
@@ -324,6 +328,29 @@ namespace ZXMAK2.Host.Presentation
                 display.DisplayMode = mode;
         }
 
+        public bool CanCaptureMouse
+        {
+            get { return m_vm != null && m_vm.Bus.FindDevices<IMouseDevice>().Any(InputAggregator.IsMouseEnabled); }
+        }
+
+        public bool HasBiosSetup
+        {
+            get { return m_vm != null && m_vm.Bus.FindDevice<IBiosSetupButton>() != null; }
+        }
+
+        public void OpenBiosSetup()
+        {
+            if (!HasBiosSetup) return;
+            bool running = m_vm.IsRunning;
+            if (running) m_vm.DoStop();
+            try
+            {
+                m_vm.Bus.FindDevice<IBiosSetupButton>().HoldForNextReset();
+                m_vm.DoReset();
+            }
+            finally { if (running && !m_vm.IsRunning) m_vm.DoRun(); }
+        }
+
         public bool ResetCmosState()
         {
             if (m_vm == null)
@@ -342,6 +369,8 @@ namespace ZXMAK2.Host.Presentation
             }
             try
             {
+                MachineProfiles.RequireStatePath(m_vm.ConfigFileName, state.PersistentStateFileName);
+                MachineProfiles.CheckWritableState(m_vm.ConfigFileName);
                 state.ResetPersistentState();
                 m_vm.DoReset();
                 m_vm.SaveConfig();
@@ -362,16 +391,32 @@ namespace ZXMAK2.Host.Presentation
             {
                 return false;
             }
-            if (!PrepareClose())
+            var wasRunning = m_vm.IsRunning;
+            try
+            {
+                var machines = new MachinesConfig();
+                machines.Load();
+                var template = machines.GetConfig(m_vm.Spectrum.BusManager.Name);
+                if (template == null)
+                    throw new InvalidOperationException("Factory template not found for the current machine.");
+                if (!PrepareClose()) return false;
+                m_vm.SwitchProfile(template, true);
+                m_vm.Dispose();
+                m_vm = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex);
+                m_userMessage.Error("Cannot reset the machine profile!\n\n{0}", ex.Message);
+                if (wasRunning && m_vm != null) m_vm.DoRun();
                 return false;
-            var appFolder = Utils.GetAppDataFolder();
-            m_vm.Dispose();
-            m_vm = null;
-            DeleteStateFile(Path.Combine(appFolder, "ZXMAK2.vmz"));
-            DeleteStateFile(Path.Combine(appFolder, "ZXMAK2.vmide"));
-            DeleteStateFile(Path.Combine(appFolder, "ZXMAK2.cmos"));
-            DeleteStateFile(Path.Combine(appFolder, "ZXMAK2.nvram"));
-            return true;
+            }
+        }
+
+        public string ActiveMachineName
+        {
+            get { return m_vm == null ? string.Empty : m_vm.Spectrum.BusManager.Name; }
         }
 
         public bool PrepareClose()
@@ -463,14 +508,6 @@ namespace ZXMAK2.Host.Presentation
                 {
                     m_vm.DoRun();
                 }
-            }
-        }
-
-        private static void DeleteStateFile(string fileName)
-        {
-            if (!string.IsNullOrEmpty(fileName) && File.Exists(fileName))
-            {
-                File.Delete(fileName);
             }
         }
 
@@ -722,7 +759,16 @@ namespace ZXMAK2.Host.Presentation
                 return;
             }
             m_vm = new VirtualMachine(m_view.Host, m_view.CommandManager);
-            m_vm.Init();
+            try { m_vm.InitProfile(MachineProfiles.StartupFile()); }
+            catch (Exception ex)
+            {
+                Logger.Error(ex);
+                m_vm.Dispose();
+                m_vm = null;
+                m_userMessage.Error("Cannot load the machine profile!\nSaved profiles have not been reset.\n\n{0}", ex.Message);
+                m_view.Close();
+                return;
+            }
             m_vm.UpdateState += VirtualMachine_OnUpdateState;
             m_vm.FrameSizeChanged += VirtualMachine_OnFrameSizeChanged;
             var host = m_view != null ? m_view.Host : null;
@@ -731,17 +777,6 @@ namespace ZXMAK2.Host.Presentation
                 host.SyncSource = SyncSource;
             }
             Title = string.Empty;
-            var fileName = Path.Combine(
-                Utils.GetAppDataFolder(),
-                "ZXMAK2.vmz");
-            if (File.Exists(fileName))
-            {
-                m_vm.OpenConfig(fileName);
-            }
-            else
-            {
-                m_vm.SaveConfigAs(fileName);
-            }
             foreach (var sdSession in m_vm.Bus.FindDevices<IWritableSdSession>())
             {
                 if (!string.IsNullOrEmpty(sdSession.RestoreWarning))
@@ -750,7 +785,7 @@ namespace ZXMAK2.Host.Presentation
             }
             if (m_startupImage != null)
             {
-                OpenFile(m_startupImage, !BaseConfMedia.IsActive(m_vm.Spectrum));
+                OpenFile(m_startupImage, !BaseConfMedia.IsManaged(m_vm.Spectrum));
             }
             SetTapeDevice(m_vm.Spectrum.BusManager.FindDevice<ITapeDevice>());
             m_vm.DoRun();
@@ -917,7 +952,8 @@ namespace ZXMAK2.Host.Presentation
             using (loadDialog)
             {
                 loadDialog.Title = "Open...";
-                loadDialog.Filter = BaseConfMedia.IsActive(m_vm.Spectrum) ? BaseConfMedia.Filter :
+                loadDialog.Filter = BaseConfMedia.IsTsConf(m_vm.Spectrum) ? BaseConfMedia.TsFilter :
+                    BaseConfMedia.IsActive(m_vm.Spectrum) ? BaseConfMedia.Filter :
                     m_vm.Spectrum.BusManager.LoadManager.GetOpenExtFilter();
                 loadDialog.FileName = "";
                 loadDialog.ShowReadOnly = true;
@@ -1298,24 +1334,16 @@ namespace ZXMAK2.Host.Presentation
                 return;
             }
             var machineName = (string)objArg;
-            var machines = new MachinesConfig();
-            machines.Load();
-            var busNode = machines.GetConfig(machineName);
-            if (busNode == null)
-            {
-                m_userMessage.Error("Machine configuration not found: {0}", machineName);
-                return;
-            }
+            if (machineName == m_vm.Spectrum.BusManager.Name) return;
 
             var running = m_vm.IsRunning;
             m_vm.DoStop();
             try
             {
+                var busNode = MachineProfiles.LoadMachineBus(machineName);
                 if (!m_vm.Bus.FindDevices<IWritableSdSession>().All(sd => sd.PrepareForMediaChange()))
                     return;
-                m_vm.Bus.LoadConfigXml(busNode);
-                m_vm.DoReset();
-                m_vm.SaveConfig();
+                m_vm.SwitchProfile(busNode);
                 SetTapeDevice(m_vm.Spectrum.BusManager.FindDevice<ITapeDevice>());
                 Title = string.Empty;
                 m_vm.RequestFrame();
@@ -1609,8 +1637,8 @@ namespace ZXMAK2.Host.Presentation
                 }
                 var uri = objUri as Uri;
                 return uri != null && 
-                    (BaseConfMedia.IsActive(m_vm.Spectrum)
-                        ? uri.IsFile && BaseConfMedia.Supports(uri.LocalPath)
+                    (BaseConfMedia.IsManaged(m_vm.Spectrum)
+                        ? uri.IsFile && BaseConfMedia.Supports(m_vm.Spectrum, uri.LocalPath)
                         : !uri.IsFile || m_vm.Spectrum.BusManager.LoadManager.CheckCanOpenFileName(uri.LocalPath));
             }
             catch (Exception ex)
@@ -1635,7 +1663,7 @@ namespace ZXMAK2.Host.Presentation
                 var uri = (Uri)objUri;
                 if (uri.IsFile)
                 {
-                    OpenFile(uri.LocalPath, !BaseConfMedia.IsActive(m_vm.Spectrum));
+                    OpenFile(uri.LocalPath, !BaseConfMedia.IsManaged(m_vm.Spectrum));
                 }
                 else
                 {
@@ -1686,7 +1714,7 @@ namespace ZXMAK2.Host.Presentation
             {
                 var loadDialog = sender as IOpenFileDialog;
                 if (loadDialog == null) return;
-                e.Cancel = BaseConfMedia.IsActive(m_vm.Spectrum) ? !BaseConfMedia.Supports(loadDialog.FileName) :
+                e.Cancel = BaseConfMedia.IsManaged(m_vm.Spectrum) ? !BaseConfMedia.Supports(m_vm.Spectrum, loadDialog.FileName) :
                     !m_vm.Spectrum.BusManager.LoadManager.CheckCanOpenFileName(loadDialog.FileName);
             }
             catch (Exception ex)
@@ -1703,9 +1731,11 @@ namespace ZXMAK2.Host.Presentation
             m_vm.DoStop();
             try
             {
-                if (BaseConfMedia.IsActive(m_vm.Spectrum))
+                if (BaseConfMedia.IsManaged(m_vm.Spectrum))
                 {
-                    var data = BaseConfMedia.ReadValidated(fileName);
+                    if (BaseConfMedia.IsTsConf(m_vm.Spectrum) && !BaseConfMedia.Supports(m_vm.Spectrum, fileName))
+                        throw new InvalidDataException("TS-Conf opens TRD/SCL disks and classic SNA/Z80 snapshots. Run SPG from SD in Wild Commander.");
+                    var data = BaseConfMedia.ReadValidated(m_vm.Spectrum, fileName);
                     var extension = Path.GetExtension(fileName).ToLowerInvariant();
                     if (extension == ".trd" || extension == ".scl")
                     {
@@ -1717,7 +1747,7 @@ namespace ZXMAK2.Host.Presentation
                         var serializer = m_vm.Spectrum.BusManager.LoadManager.GetSerializer(extension);
                         if (serializer == null || !serializer.CanDeserialize)
                             throw new InvalidOperationException("This machine has no loader for " + extension);
-                        if (extension == ".sna")
+                        if (extension == ".sna" || extension == ".z80")
                             foreach (var session in m_vm.Bus.FindDevices<IWritableSdSession>())
                                 if (session.HasPendingChanges && !session.PrepareForMediaChange()) return;
                         using (var stream = new MemoryStream(data, false)) serializer.Deserialize(stream);

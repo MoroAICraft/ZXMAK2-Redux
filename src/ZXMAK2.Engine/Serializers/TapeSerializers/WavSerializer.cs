@@ -34,7 +34,10 @@ namespace ZXMAK2.Serializers.TapeSerializers
         public override void Deserialize(Stream stream)
         {
             m_tape.Blocks.Clear();
-            var blocks = Load(stream, m_tape.TactsPerSecond);
+            // Blocks store tape-clock periods. TapeDevice converts them to machine
+            // tacts at playback (8 master tacts per tape tick on BaseConf).
+            var tapeFrequency = m_tape.TactsPerSecond / Math.Max(1, m_tape.TapePulseClockMultiplier);
+            var blocks = Load(stream, tapeFrequency);
             if (blocks != null)
             {
                 m_tape.Blocks.AddRange(blocks);

@@ -124,6 +124,16 @@ namespace ZXMAK2.Hardware.Circuits.Fdd
         {
         }
 
+        public int SelectedDrive { get { return drive; } }
+
+        // Some boards latch the two drive lines separately from SYS.
+        public void SelectDrive(byte lines)
+        {
+            drive = (lines & 3) % fdd.Length;
+            fdd[drive].HeadSide = side;
+            fdd[drive].t = fdd[drive].CurrentTrack;
+        }
+
         public Wd1793(int driveCount)
             : this(driveCount, 1)
         {
@@ -235,12 +245,8 @@ namespace ZXMAK2.Hardware.Circuits.Fdd
 
                 case WD93REG.SYS:
                     LedRd = true;
-                    //system = value;
-                    drive = (value & 3) % fdd.Length;
                     side = 1 & ~(value >> 4);
-                    fdd[drive].HeadSide = side;
-                    //seldrive->t.clear();
-                    fdd[drive].t = fdd[drive].CurrentTrack;
+                    SelectDrive(value);
                     if ((value & (int)WD_SYS.SYS_RST) == 0) // reset
                     {
                         status = WD_STATUS.WDS_NOTRDY;

@@ -678,15 +678,9 @@ namespace Test
             var status1 = memory.RDMEM_DBG(status1Address);
             var ramValue = memory.RDMEM_DBG(ramReadAddress);
 
-            // Reset and exercise wavetable channel 0 with ROM waveform 0.
+            // Reset and exercise wavetable channel 0 using the available sample memory.
             var pcm = new System.Collections.Generic.List<byte>();
-            AddMoonSoundFmWrite(pcm, 0x78C6, 0x05, 0x03);
-            AddMoonSoundWaveWrite(pcm, 0x9A7E, 0xF9, 0x00);
-            AddMoonSoundWaveWrite(pcm, 0x9A7E, 0x08, 0x00);
-            AddMoonSoundWaveWrite(pcm, 0x9A7E, 0x20, 0xFE);
-            AddMoonSoundWaveWrite(pcm, 0x9A7E, 0x38, 0x07);
-            AddMoonSoundWaveWrite(pcm, 0x9A7E, 0x50, 0x01);
-            AddMoonSoundWaveWrite(pcm, 0x9A7E, 0x68, 0x80);
+            AddMoonSoundPcmProbe(pcm, board);
             pcm.Add(0x18); pcm.Add(0xFE);
             for (var index = 0; index < pcm.Count; ++index)
                 memory.WRMEM_DBG((ushort)(start + index), pcm[index]);
@@ -891,6 +885,8 @@ namespace Test
             var folder = Path.Combine(ZXMAK2.PortablePaths.DataDirectory("Temp"), "ZXMAK2-MoonFlash-" +
                 Guid.NewGuid().ToString("N"));
             var path = Path.Combine(folder, "flash.bin");
+            var backup = Path.Combine(ZXMAK2.PortablePaths.DataDirectory("Backups"),
+                ZXMAK2.PortablePaths.Store(path) + ".bak");
             boardType.GetField("m_flashPath", hidden).SetValue(board, path);
             IntPtr chip = (IntPtr)call("Create", new object[] { rom, (uint)rom.Length, (uint)0x100000 });
             coreField.SetValue(board, chip);
@@ -922,7 +918,7 @@ namespace Test
                 boardType.GetMethod("SaveFlash", hidden).Invoke(board, null);
                 byte[] saved = File.ReadAllBytes(path);
                 if (saved.Length != rom.Length || saved[0x1234] != 0x50 ||
-                    File.ReadAllBytes(path + ".bak")[0x1234] != 0x5A)
+                    File.ReadAllBytes(backup)[0x1234] != 0x5A)
                     throw new InvalidOperationException("MoonSound atomic flash replace/backup failed");
                 call("Destroy", new object[] { chip });
                 coreField.SetValue(board, IntPtr.Zero);
@@ -943,7 +939,7 @@ namespace Test
                 coreField.SetValue(board, IntPtr.Zero);
                 // Only the two explicitly named fixture files; no recursive delete.
                 if (File.Exists(path)) File.Delete(path);
-                if (File.Exists(path + ".bak")) File.Delete(path + ".bak");
+                if (File.Exists(backup)) File.Delete(backup);
                 if (Directory.Exists(folder)) Directory.Delete(folder);
             }
         }
@@ -1269,6 +1265,45 @@ namespace Test
             return (byte)arguments[1];
         }
 
+        private static void AddMoonSoundPcmProbe(
+            System.Collections.Generic.List<byte> program,
+            ZXMAK2.Hardware.Evo.ZxmMoonSoundDevice board)
+        {
+            const ushort port = 0x9A7E;
+            AddMoonSoundFmWrite(program, 0x78C6, 0x05, 0x03);
+            AddMoonSoundWaveWrite(program, port, 0xF9, 0x00);
+            if (string.IsNullOrEmpty(board.LoadedRomPath))
+            {
+                // Wave 384 in bank 4: header at 0x200000, 64 signed 8-bit
+                // samples at 0x20000C. Exercise the real bus in a clean kit.
+                Console.WriteLine("OPL4 PCM source: synthetic SRAM loop");
+                AddMoonSoundWaveWrite(program, port, 0x02, 0x11);
+                AddMoonSoundWaveWrite(program, port, 0x03, 0x20);
+                AddMoonSoundWaveWrite(program, port, 0x04, 0x00);
+                AddMoonSoundWaveWrite(program, port, 0x05, 0x00);
+                byte[] header = {
+                    0x20, 0x00, 0x0C, 0x00, 0x00, 0xFF, 0xC0, 0x00, 0xF0, 0x00, 0x0F, 0x00
+                };
+                foreach (byte value in header)
+                    AddMoonSoundWaveWrite(program, port, 0x06, value);
+                for (int i = 0; i < 64; ++i)
+                    AddMoonSoundWaveWrite(program, port, 0x06, (byte)(i < 32 ? 0x40 : 0xC0));
+                AddMoonSoundWaveWrite(program, port, 0x02, 0x10);
+                // Set the high bit before 0x08 triggers the header fetch.
+                AddMoonSoundWaveWrite(program, port, 0x20, 0xFF);
+                AddMoonSoundWaveWrite(program, port, 0x08, 0x80);
+            }
+            else
+            {
+                Console.WriteLine("OPL4 PCM source: ROM wave 0");
+                AddMoonSoundWaveWrite(program, port, 0x08, 0x00);
+                AddMoonSoundWaveWrite(program, port, 0x20, 0xFE);
+            }
+            AddMoonSoundWaveWrite(program, port, 0x38, 0x07);
+            AddMoonSoundWaveWrite(program, port, 0x50, 0x01);
+            AddMoonSoundWaveWrite(program, port, 0x68, 0x80);
+        }
+
         private static void AddMoonSoundWaveWrite(
             System.Collections.Generic.List<byte> program,
             ushort addressPort,
@@ -1536,8 +1571,14 @@ namespace Test
             var mixerGains = (int[])typeof(FrameSound).GetField("_sourceGains",
                 BindingFlags.Instance | BindingFlags.NonPublic)
                 .GetValue(machine.BusManager.SoundFrame);
-            ownershipOk &= mixerGains.Length == 8;
-            foreach (var gain in mixerGains) ownershipOk &= gain == 140;
+            // The board DAC and seven renderers are followed by FrameSound's aux slot.
+            var mixerSources = (Array)typeof(FrameSound).GetField("_sources",
+                BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(machine.BusManager.SoundFrame);
+            ownershipOk &= mixerSources.Length == 8 && mixerGains.Length == 9 &&
+                mixerGains[8] == 100;
+            for (int i = 0; i < 8 && ownershipOk; ++i)
+                ownershipOk &= mixerGains[i] == 140;
 
             const ushort start = 0x4000;
             var program = new System.Collections.Generic.List<byte>();
@@ -1623,13 +1664,7 @@ namespace Test
             var tsFmSaaPeak = GetStereoPeak(renderers[3].AudioBuffer);
 
             program.Clear();
-            AddMoonSoundFmWrite(program, 0x78C6, 0x05, 0x03);
-            AddMoonSoundWaveWrite(program, 0x9A7E, 0xF9, 0x00);
-            AddMoonSoundWaveWrite(program, 0x9A7E, 0x08, 0x00);
-            AddMoonSoundWaveWrite(program, 0x9A7E, 0x20, 0xFE);
-            AddMoonSoundWaveWrite(program, 0x9A7E, 0x38, 0x07);
-            AddMoonSoundWaveWrite(program, 0x9A7E, 0x50, 0x01);
-            AddMoonSoundWaveWrite(program, 0x9A7E, 0x68, 0x80);
+            AddMoonSoundPcmProbe(program, board.MoonSound);
             program.Add(0x18); program.Add(0xFE);
             for (var i = 0; i < program.Count; i++)
                 memory.WRMEM_DBG((ushort)(start + i), program[i]);
